@@ -6,7 +6,7 @@ import { usePeriodicRefresh } from '../hooks/usePeriodicRefresh';
 import { StatusBadge } from '../components/StatusBadge';
 import { LoadingSpinner } from '../components/LoadingSpinner';
 import { formatCurrency, formatDateTime } from '../utils/formatters';
-import { Shield, PlusCircle, Play, StopCircle, ExternalLink, AlertCircle, CheckCircle } from 'lucide-react';
+import { Shield, PlusCircle, Play, StopCircle, ExternalLink, AlertCircle, CheckCircle, Edit3, Trash2 } from 'lucide-react';
 
 export const MyAuctions = () => {
   const { user } = useAuth();
@@ -65,6 +65,24 @@ export const MyAuctions = () => {
       await fetchMyAuctions();
     } catch (err) {
       setError(err.response?.data?.error || `Failed to close auction #${id}`);
+    } finally {
+      setActionLoadingId(null);
+    }
+  };
+
+  const handleDelete = async (id, itemName) => {
+    if (!window.confirm(`Are you sure you want to delete auction #${id} (${itemName || 'item'})? This action cannot be undone.`)) {
+      return;
+    }
+    try {
+      setActionLoadingId(id);
+      setError('');
+      setMsg('');
+      await auctionService.deleteAuction(id);
+      setMsg(`Auction #${id} was deleted successfully.`);
+      await fetchMyAuctions();
+    } catch (err) {
+      setError(err.response?.data?.error || `Failed to delete auction #${id}`);
     } finally {
       setActionLoadingId(null);
     }
@@ -132,58 +150,84 @@ export const MyAuctions = () => {
                 </tr>
               </thead>
               <tbody>
-                {auctions.map((a) => (
-                  <tr key={a.id}>
-                    <td className="code-text">#{a.id}</td>
-                    <td>
-                      <span className="font-semibold">{a.itemName}</span>
-                    </td>
-                    <td>
-                      <StatusBadge status={a.status} />
-                    </td>
-                    <td>{formatCurrency(a.startingPrice)}</td>
-                    <td className="text-primary-gradient font-semibold">
-                      {formatCurrency(a.currentHighestBid || a.startingPrice)}
-                    </td>
-                    <td>{formatDateTime(a.endTime)}</td>
-                    <td>
-                      <div className="action-buttons-cell">
-                        <Link
-                          to={`/auctions/${a.id}`}
-                          className="btn-table-action"
-                          title="View Details"
-                        >
-                          <span>View</span>
-                          <ExternalLink size={13} />
-                        </Link>
-
-                        {a.status === 'UPCOMING' && (
-                          <button
-                            onClick={() => handleStart(a.id)}
-                            disabled={actionLoadingId === a.id}
-                            className="btn-action-start"
-                            title="Start Auction"
+                {auctions.map((a) => {
+                  const isEligibleDelete = a.status !== 'ACTIVE' && a.highestBidder == null && Number(a.currentHighestBid || 0) <= Number(a.startingPrice || 0);
+                  return (
+                    <tr key={a.id}>
+                      <td className="code-text">#{a.id}</td>
+                      <td>
+                        <span className="font-semibold">{a.itemName}</span>
+                      </td>
+                      <td>
+                        <StatusBadge status={a.status} />
+                      </td>
+                      <td>{formatCurrency(a.startingPrice)}</td>
+                      <td className="text-primary-gradient font-semibold">
+                        {formatCurrency(a.currentHighestBid || a.startingPrice)}
+                      </td>
+                      <td>{formatDateTime(a.endTime)}</td>
+                      <td>
+                        <div className="action-buttons-cell">
+                          <Link
+                            to={`/auctions/${a.id}`}
+                            className="btn-table-action"
+                            title="View Details"
                           >
-                            <Play size={13} />
-                            <span>Start</span>
-                          </button>
-                        )}
+                            <span>View</span>
+                            <ExternalLink size={13} />
+                          </Link>
 
-                        {a.status === 'ACTIVE' && (
-                          <button
-                            onClick={() => handleClose(a.id)}
-                            disabled={actionLoadingId === a.id}
-                            className="btn-action-close"
-                            title="Close Auction"
-                          >
-                            <StopCircle size={13} />
-                            <span>Close</span>
-                          </button>
-                        )}
-                      </div>
-                    </td>
-                  </tr>
-                ))}
+                          {a.status === 'UPCOMING' && (
+                            <>
+                              <Link
+                                to={`/edit-auction/${a.id}`}
+                                className="btn-table-action"
+                                title="Edit Auction"
+                              >
+                                <Edit3 size={13} />
+                                <span>Edit</span>
+                              </Link>
+                              <button
+                                onClick={() => handleStart(a.id)}
+                                disabled={actionLoadingId === a.id}
+                                className="btn-action-start"
+                                title="Start Auction"
+                              >
+                                <Play size={13} />
+                                <span>Start</span>
+                              </button>
+                            </>
+                          )}
+
+                          {a.status === 'ACTIVE' && (
+                            <button
+                              onClick={() => handleClose(a.id)}
+                              disabled={actionLoadingId === a.id}
+                              className="btn-action-close"
+                              title="Close Auction"
+                            >
+                              <StopCircle size={13} />
+                              <span>Close</span>
+                            </button>
+                          )}
+
+                          {isEligibleDelete && (
+                            <button
+                              onClick={() => handleDelete(a.id, a.itemName)}
+                              disabled={actionLoadingId === a.id}
+                              className="btn-table-action text-danger"
+                              title="Delete Auction"
+                              style={{ borderColor: 'rgba(239, 68, 68, 0.3)' }}
+                            >
+                              <Trash2 size={13} />
+                              <span>Delete</span>
+                            </button>
+                          )}
+                        </div>
+                      </td>
+                    </tr>
+                  );
+                })}
               </tbody>
             </table>
           </div>
