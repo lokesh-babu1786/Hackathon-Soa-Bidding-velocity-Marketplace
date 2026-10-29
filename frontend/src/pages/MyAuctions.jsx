@@ -1,0 +1,194 @@
+import React, { useState, useCallback } from 'react';
+import { Link } from 'react-router-dom';
+import { auctionService } from '../services/auctionService';
+import { useAuth } from '../hooks/useAuth';
+import { usePeriodicRefresh } from '../hooks/usePeriodicRefresh';
+import { StatusBadge } from '../components/StatusBadge';
+import { LoadingSpinner } from '../components/LoadingSpinner';
+import { formatCurrency, formatDateTime } from '../utils/formatters';
+import { Shield, PlusCircle, Play, StopCircle, ExternalLink, AlertCircle, CheckCircle } from 'lucide-react';
+
+export const MyAuctions = () => {
+  const { user } = useAuth();
+  const [auctions, setAuctions] = useState([]);
+  const [loading, setLoading] = useState(true);
+  const [actionLoadingId, setActionLoadingId] = useState(null);
+  const [error, setError] = useState('');
+  const [msg, setMsg] = useState('');
+
+  const fetchMyAuctions = useCallback(async () => {
+    if (!user?.userId) return;
+    try {
+      let mine;
+      try {
+        mine = await auctionService.getAuctionsBySeller(user.userId);
+      } catch (e) {
+        const all = await auctionService.getAllAuctions();
+        mine = (all || []).filter(
+          (a) => Number(a.sellerId) === Number(user.userId)
+        );
+      }
+      setAuctions(mine || []);
+      setError('');
+    } catch (err) {
+      console.error('Failed to load my auctions:', err);
+      setError('Could not fetch auctions from Auction Service.');
+    } finally {
+      setLoading(false);
+    }
+  }, [user?.userId]);
+
+  usePeriodicRefresh(fetchMyAuctions, 4000, Boolean(user?.userId));
+
+  const handleStart = async (id) => {
+    try {
+      setActionLoadingId(id);
+      setError('');
+      setMsg('');
+      await auctionService.startAuction(id);
+      setMsg(`Auction #${id} has been started!`);
+      await fetchMyAuctions();
+    } catch (err) {
+      setError(err.response?.data?.error || `Failed to start auction #${id}`);
+    } finally {
+      setActionLoadingId(null);
+    }
+  };
+
+  const handleClose = async (id) => {
+    try {
+      setActionLoadingId(id);
+      setError('');
+      setMsg('');
+      await auctionService.closeAuction(id);
+      setMsg(`Auction #${id} closed and clearance finalized!`);
+      await fetchMyAuctions();
+    } catch (err) {
+      setError(err.response?.data?.error || `Failed to close auction #${id}`);
+    } finally {
+      setActionLoadingId(null);
+    }
+  };
+
+  return (
+    <div className="page-container">
+      <div className="page-header-box">
+        <div className="header-title-wrap">
+          <Shield className="header-icon" size={26} />
+          <div>
+            <h1 className="page-title">My Auction Listings</h1>
+            <p className="page-subtitle">
+              Manage your listed items, lifecycle state, and clearance clearance
+            </p>
+          </div>
+        </div>
+
+        <Link to="/create-auction" className="btn-primary">
+          <PlusCircle size={16} />
+          <span>New Auction</span>
+        </Link>
+      </div>
+
+      {error && (
+        <div className="alert-error" style={{ marginBottom: '1.5rem' }}>
+          <AlertCircle size={18} />
+          <span>{error}</span>
+        </div>
+      )}
+
+      {msg && (
+        <div className="alert-success" style={{ marginBottom: '1.5rem' }}>
+          <CheckCircle size={18} />
+          <span>{msg}</span>
+        </div>
+      )}
+
+      {loading && auctions.length === 0 ? (
+        <LoadingSpinner message="Retrieving your auction listings..." />
+      ) : auctions.length === 0 ? (
+        <div className="empty-state">
+          <div className="empty-icon-wrap">
+            <Shield size={32} />
+          </div>
+          <h3>No auctions listed yet</h3>
+          <p>You haven't listed any auctions on the BidVelocity Marketplace.</p>
+          <Link to="/create-auction" className="btn-primary" style={{ marginTop: '1rem' }}>
+            <PlusCircle size={16} /> Create Your First Auction
+          </Link>
+        </div>
+      ) : (
+        <div className="table-card">
+          <div className="table-responsive">
+            <table className="standard-table">
+              <thead>
+                <tr>
+                  <th>ID</th>
+                  <th>Item Name</th>
+                  <th>Status</th>
+                  <th>Starting Price</th>
+                  <th>Current Bid</th>
+                  <th>Ends At</th>
+                  <th>Actions</th>
+                </tr>
+              </thead>
+              <tbody>
+                {auctions.map((a) => (
+                  <tr key={a.id}>
+                    <td className="code-text">#{a.id}</td>
+                    <td>
+                      <span className="font-semibold">{a.itemName}</span>
+                    </td>
+                    <td>
+                      <StatusBadge status={a.status} />
+                    </td>
+                    <td>{formatCurrency(a.startingPrice)}</td>
+                    <td className="text-primary-gradient font-semibold">
+                      {formatCurrency(a.currentHighestBid || a.startingPrice)}
+                    </td>
+                    <td>{formatDateTime(a.endTime)}</td>
+                    <td>
+                      <div className="action-buttons-cell">
+                        <Link
+                          to={`/auctions/${a.id}`}
+                          className="btn-table-action"
+                          title="View Details"
+                        >
+                          <span>View</span>
+                          <ExternalLink size={13} />
+                        </Link>
+
+                        {a.status === 'UPCOMING' && (
+                          <button
+                            onClick={() => handleStart(a.id)}
+                            disabled={actionLoadingId === a.id}
+                            className="btn-action-start"
+                            title="Start Auction"
+                          >
+                            <Play size={13} />
+                            <span>Start</span>
+                          </button>
+                        )}
+
+                        {a.status === 'ACTIVE' && (
+                          <button
+                            onClick={() => handleClose(a.id)}
+                            disabled={actionLoadingId === a.id}
+                            className="btn-action-close"
+                            title="Close Auction"
+                          >
+                            <StopCircle size={13} />
+                            <span>Close</span>
+                          </button>
+                        )}
+                      </div>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+};

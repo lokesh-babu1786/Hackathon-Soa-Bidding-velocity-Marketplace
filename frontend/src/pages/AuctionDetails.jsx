@@ -1,0 +1,575 @@
+import React, { useState, useEffect, useCallback } from 'react';
+import { useParams, useNavigate, Link } from 'react-router-dom';
+import { auctionService } from '../services/auctionService';
+import { bidService } from '../services/bidService';
+import { paymentService } from '../services/paymentService';
+import { StatusBadge } from '../components/StatusBadge';
+import { LoadingSpinner } from '../components/LoadingSpinner';
+import { useAuth } from '../hooks/useAuth';
+import { usePeriodicRefresh } from '../hooks/usePeriodicRefresh';
+import {
+  formatCurrency,
+  formatDateTime,
+  formatTimeOnly,
+  getTimeRemaining,
+  maskBidderId,
+} from '../utils/formatters';
+import {
+  Clock,
+  Tag,
+  TrendingUp,
+  UserCheck,
+  ShieldAlert,
+  ArrowLeft,
+  CheckCircle,
+  AlertCircle,
+  Play,
+  StopCircle,
+  CreditCard,
+  History,
+  Lock,
+  Sparkles,
+} from 'lucide-react';
+
+export const AuctionDetails = () => {
+  const { id } = useParams();
+  const navigate = useNavigate();
+  const { user, isAuthenticated } = useAuth();
+
+  const [auction, setAuction] = useState(null);
+  const [bids, setBids] = useState([]);
+  const [payments, setPayments] = useState([]);
+  const [bidAmount, setBidAmount] = useState('');
+  const [loading, setLoading] = useState(true);
+  const [submittingBid, setSubmittingBid] = useState(false);
+  const [actionLoading, setActionLoading] = useState(false);
+  const [payingLoading, setPayingLoading] = useState(false);
+  const [error, setError] = useState('');
+  const [successMsg, setSuccessMsg] = useState('');
+
+  const fetchAuctionData = useCallback(async () => {
+    if (!id) return;
+    try {
+      const data = await auctionService.getAuctionById(id);
+      setAuction(data);
+
+      // Fetch bid history
+      try {
+        const bidsData = await bidService.getAuctionBids(id);
+        setBids(bidsData || []);
+      } catch (err) {
+        // If not authenticated or bids fail, bids will remain empty
+      }
+
+      // If closed, check if a payment exists for this auction
+      if (data.status === 'CLOSED') {
+        try {
+          const pmts = await paymentService.getPaymentsByAuction(id);
+          setPayments(pmts || []);
+        } catch {
+          // Ignore payment fetch errors for non-owners
+        }
+      }
+    } catch (err) {
+      console.error('Error fetching auction details:', err);
+      setError(
+        err.response?.data?.error ||
+          err.response?.data?.message ||
+          'Failed to load auction. It may not exist.'
+      );
+    } finally {
+      setLoading(false);
+    }
+  }, [id]);
+
+  // Periodic refresh every 3 seconds for real-time bid & status updates (Phase 20)
+  usePeriodicRefresh(fetchAuctionData, 3000, Boolean(id));
+
+  // Determine roles and states
+  const isSeller = Boolean(user && auction && Number(user.userId) === Number(auction.sellerId));
+  const isHighestBidder = Boolean(
+    user && auction && auction.highestBidder && Number(user.userId) === Number(auction.highestBidder)
+  );
+  const isWonByCurrentUser = auction?.status === 'CLOSED' && isHighestBidder;
+
+  const currentBidPrice = auction?.currentHighestBid || auction?.startingPrice || 0;
+  const minRequiredBid = currentBidPrice + 1000; // Recommend at least 1000 higher
+  const timeInfo = auction ? getTimeRemaining(auction.endTime) : { text: '' };
+
+  // Handle placing a bid
+  const handlePlaceBid = async (e) => {
+    e.preventDefault();
+    setError('');
+    setSuccessMsg('');
+
+    if (!isAuthenticated) {
+      navigate('/login', { state: { from: { pathname: `/auctions/${id}` } } });
+      return;
+    }
+
+    if (isSeller) {
+      setError('You are the seller and cannot bid on your own auction.');
+      return;
+    }
+
+    const numericAmount = parseFloat(bidAmount);
+    if (isNaN(numericAmount) || numericAmount <= currentBidPrice) {
+      setError(
+        `Bid must be higher than current bid of ${formatCurrency(currentBidPrice)}.`
+      );
+      return;
+    }
+
+    try {
+      setSubmittingBid(true);
+      await bidService.placeBid({
+        auctionId: Number(id),
+        bidderId: Number(user.userId),
+        amount: numericAmount,
+      });
+
+      setSuccessMsg(`Bid of ${formatCurrency(numericAmount)} placed successfully!`);
+      setBidAmount('');
+      // Immediately refresh data
+      await fetchAuctionData();
+    } catch (err) {
+      console.error('Failed to place bid:', err);
+      const msg =
+        err.response?.data?.error ||
+        err.response?.data?.message ||
+        'Failed to place bid. Please try again.';
+      setError(msg);
+    } finally {
+      setSubmittingBid(false);
+    }
+  };
+
+  // Handle Start Auction (Seller only)
+  const handleStartAuction = async () => {
+    try {
+      setActionLoading(true);
+      setError('');
+      await auctionService.startAuction(id);
+      setSuccessMsg('Auction started successfully!');
+      await fetchAuctionData();
+    } catch (err) {
+      setError(err.response?.data?.error || 'Failed to start auction.');
+    } finally {
+      setActionLoading(false);
+    }
+  };
+
+  // Handle Close Auction (Seller only)
+  const handleCloseAuction = async () => {
+    try {
+      setActionLoading(true);
+      setError('');
+      await auctionService.closeAuction(id);
+      setSuccessMsg('Auction closed and clearance finalized!');
+      await fetchAuctionData();
+    } catch (err) {
+      setError(err.response?.data?.error || 'Failed to close auction.');
+    } finally {
+      setActionLoading(false);
+    }
+  };
+
+  // Handle Winner Payment Clearance
+  const handleProcessPayment = async () => {
+    if (!isWonByCurrentUser) return;
+    try {
+      setPayingLoading(true);
+      setError('');
+
+      // Step 1: Create Payment
+      const paymentReq = {
+        auctionId: Number(id),
+        winnerId: Number(user.userId),
+        amount: Number(auction.currentHighestBid),
+      };
+      const createdPayment = await paymentService.createPayment(paymentReq);
+
+      // Step 2: Process Payment
+      const processed = await paymentService.processPayment(createdPayment.id);
+      setSuccessMsg(
+        `Payment cleared! Transaction Ref: ${processed.transactionReference}. Status: ${processed.paymentStatus}`
+      );
+      await fetchAuctionData();
+    } catch (err) {
+      console.error('Payment clearance failed:', err);
+      setError(
+        err.response?.data?.error ||
+          'Payment processing failed. Please verify with payment gateway.'
+      );
+    } finally {
+      setPayingLoading(false);
+    }
+  };
+
+  if (loading && !auction) {
+    return <LoadingSpinner message="Retrieving real-time auction details..." size="large" />;
+  }
+
+  if (error && !auction) {
+    return (
+      <div className="page-container">
+        <div className="error-card">
+          <AlertCircle size={36} color="#ef4444" />
+          <h2>Unable to Load Auction</h2>
+          <p>{error}</p>
+          <Link to="/auctions" className="btn-secondary">
+            <ArrowLeft size={16} /> Return to Marketplace
+          </Link>
+        </div>
+      </div>
+    );
+  }
+
+  const existingSuccessfulPayment = payments.find((p) => p.paymentStatus === 'SUCCESS');
+
+  return (
+    <div className="page-container">
+      {/* Back Button */}
+      <div className="back-nav-bar">
+        <Link to="/auctions" className="back-link">
+          <ArrowLeft size={16} />
+          <span>Back to Auctions</span>
+        </Link>
+      </div>
+
+      {/* Notifications */}
+      {error && (
+        <div className="alert-error" style={{ marginBottom: '1.5rem' }}>
+          <AlertCircle size={18} />
+          <span>{error}</span>
+        </div>
+      )}
+
+      {successMsg && (
+        <div className="alert-success" style={{ marginBottom: '1.5rem' }}>
+          <CheckCircle size={18} />
+          <span>{successMsg}</span>
+        </div>
+      )}
+
+      {/* Winner Clearance Banner */}
+      {isWonByCurrentUser && (
+        <div className="winner-clearance-banner">
+          <div className="winner-content">
+            <div className="winner-badge">
+              <Sparkles size={16} />
+              <span>Winning Clearance Notice</span>
+            </div>
+            <h2 className="winner-title">🎉 Congratulations! You won this auction!</h2>
+            <p className="winner-text">
+              Final winning bid:{' '}
+              <strong>{formatCurrency(auction.currentHighestBid)}</strong>.
+              {existingSuccessfulPayment
+                ? ` Payment cleared with Transaction Reference: ${existingSuccessfulPayment.transactionReference}.`
+                : ' Please complete settlement clearance below.'}
+            </p>
+          </div>
+
+          <div className="winner-action">
+            {existingSuccessfulPayment ? (
+              <div className="paid-badge">
+                <CheckCircle size={18} />
+                <span>PAYMENT CLEARED (SUCCESS)</span>
+              </div>
+            ) : (
+              <button
+                onClick={handleProcessPayment}
+                disabled={payingLoading}
+                className="btn-pay-clearance"
+              >
+                <CreditCard size={18} />
+                <span>
+                  {payingLoading
+                    ? 'Processing Clearance...'
+                    : `Pay Clearance Amount (${formatCurrency(auction.currentHighestBid)})`}
+                </span>
+              </button>
+            )}
+          </div>
+        </div>
+      )}
+
+      {/* Main Grid: Details + Bidding Console */}
+      <div className="auction-detail-layout">
+        {/* Left Column: Specifications & Meta */}
+        <div className="auction-main-card">
+          <div className="auction-header-row">
+            <div>
+              <div className="detail-status-row">
+                <StatusBadge status={auction.status} />
+                <span className="auction-id-tag">Auction #{auction.id}</span>
+              </div>
+              <h1 className="auction-title-lg">{auction.itemName}</h1>
+            </div>
+
+            {/* Seller Controls */}
+            {isSeller && (
+              <div className="seller-control-panel">
+                <span className="seller-badge">Seller Mode</span>
+                {auction.status === 'UPCOMING' && (
+                  <button
+                    onClick={handleStartAuction}
+                    disabled={actionLoading}
+                    className="btn-start-auction"
+                  >
+                    <Play size={15} />
+                    <span>Start Auction</span>
+                  </button>
+                )}
+                {auction.status === 'ACTIVE' && (
+                  <button
+                    onClick={handleCloseAuction}
+                    disabled={actionLoading}
+                    className="btn-close-auction"
+                  >
+                    <StopCircle size={15} />
+                    <span>Close Auction</span>
+                  </button>
+                )}
+              </div>
+            )}
+          </div>
+
+          <p className="auction-description-text">{auction.description}</p>
+
+          {/* Key Metrics Grid */}
+          <div className="metrics-spec-grid">
+            <div className="metric-box highlight-box">
+              <span className="metric-lbl">
+                <TrendingUp size={15} />
+                Current Bid
+              </span>
+              <span className="metric-val text-primary-gradient">
+                {formatCurrency(currentBidPrice)}
+              </span>
+            </div>
+
+            <div className="metric-box">
+              <span className="metric-lbl">
+                <Tag size={15} />
+                Starting Price
+              </span>
+              <span className="metric-val">{formatCurrency(auction.startingPrice)}</span>
+            </div>
+
+            <div className="metric-box">
+              <span className="metric-lbl">
+                <Clock size={15} />
+                Ends
+              </span>
+              <span className="metric-val">{formatTimeOnly(auction.endTime)}</span>
+              <span className="metric-sub">{timeInfo.text}</span>
+            </div>
+
+            <div className="metric-box">
+              <span className="metric-lbl">
+                <UserCheck size={15} />
+                Highest Bidder
+              </span>
+              <span className="metric-val bidder-status">
+                {isHighestBidder ? (
+                  <span className="you-bidder">You (Highest Bidder)</span>
+                ) : isSeller && auction.highestBidder ? (
+                  <span>Bidder #{auction.highestBidder}</span>
+                ) : auction.highestBidder ? (
+                  <span className="privacy-masked">
+                    <Lock size={12} style={{ display: 'inline', marginRight: '4px' }} />
+                    Hidden from normal bidders
+                  </span>
+                ) : (
+                  <span className="no-bids">No bids yet</span>
+                )}
+              </span>
+            </div>
+          </div>
+
+          {/* Timing details */}
+          <div className="timing-info-bar">
+            <div>
+              <span className="time-lbl">Start Time:</span>
+              <span className="time-val">{formatDateTime(auction.startTime)}</span>
+            </div>
+            <div>
+              <span className="time-lbl">End Time:</span>
+              <span className="time-val">{formatDateTime(auction.endTime)}</span>
+            </div>
+          </div>
+
+          {/* Real-time Bid History Table */}
+          <div className="bid-history-section">
+            <div className="section-title-row">
+              <div className="title-with-icon">
+                <History size={18} />
+                <h3>Live Bidding Clearance Log</h3>
+              </div>
+              <span className="refresh-notice">Auto-refreshing every 3s</span>
+            </div>
+
+            {bids.length === 0 ? (
+              <div className="no-bids-message">
+                <span>No bids have been recorded yet for this item.</span>
+              </div>
+            ) : (
+              <div className="table-responsive">
+                <table className="bids-table">
+                  <thead>
+                    <tr>
+                      <th>Bidder</th>
+                      <th>Bid Amount</th>
+                      <th>Timestamp</th>
+                      <th>Status</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {bids.map((b, idx) => {
+                      const isMe = user && Number(user.userId) === Number(b.bidderId);
+                      return (
+                        <tr key={b.id || idx} className={idx === 0 ? 'top-bid-row' : ''}>
+                          <td>
+                            {isMe ? (
+                              <span className="badge-me">You</span>
+                            ) : isSeller ? (
+                              <span>Bidder #{b.bidderId}</span>
+                            ) : (
+                              <span>{maskBidderId(b.bidderId)}</span>
+                            )}
+                          </td>
+                          <td className="bid-amount-cell">
+                            {formatCurrency(b.amount)}
+                          </td>
+                          <td className="bid-time-cell">
+                            {formatDateTime(b.bidTime)}
+                          </td>
+                          <td>
+                            <span className="valid-pill">{b.status || 'VALID'}</span>
+                          </td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </div>
+        </div>
+
+        {/* Right Column: Interactive Bidding Console (Phase 20) */}
+        <div className="bidding-console-card">
+          <div className="console-header">
+            <h3>Bidding Console</h3>
+            <span className="live-pulse-indicator">● LIVE</span>
+          </div>
+
+          {auction.status === 'ACTIVE' ? (
+            <div className="console-body">
+              {isSeller ? (
+                <div className="seller-notice-box">
+                  <ShieldAlert size={20} />
+                  <div>
+                    <strong>Seller Restricted</strong>
+                    <p>You created this auction. Sellers cannot bid on their own listings.</p>
+                  </div>
+                </div>
+              ) : (
+                <form onSubmit={handlePlaceBid} className="bid-form">
+                  <div className="bid-guidance">
+                    <span className="guidance-label">Minimum Next Bid:</span>
+                    <span className="guidance-value">{formatCurrency(minRequiredBid)}</span>
+                  </div>
+
+                  <div className="form-group">
+                    <label htmlFor="bidInput">Enter Bid Amount</label>
+                    <div className="currency-input-wrapper">
+                      <span className="currency-prefix">₹</span>
+                      <input
+                        id="bidInput"
+                        type="number"
+                        step="100"
+                        min={currentBidPrice + 1}
+                        placeholder={`e.g. ${minRequiredBid}`}
+                        value={bidAmount}
+                        onChange={(e) => setBidAmount(e.target.value)}
+                        required
+                        className="bid-input"
+                      />
+                    </div>
+                  </div>
+
+                  {/* Quick Bid Suggestion Chips */}
+                  <div className="quick-bid-chips">
+                    {[1000, 5000, 10000].map((inc) => (
+                      <button
+                        type="button"
+                        key={inc}
+                        onClick={() => setBidAmount(String(currentBidPrice + inc))}
+                        className="quick-chip"
+                      >
+                        +{formatCurrency(inc)}
+                      </button>
+                    ))}
+                  </div>
+
+                  <button
+                    type="submit"
+                    className="btn-place-bid"
+                    disabled={submittingBid}
+                  >
+                    {submittingBid ? (
+                      <span>Submitting Bid...</span>
+                    ) : (
+                      <>
+                        <span className="btn-rupee">₹</span>
+                        <span>PLACE BID</span>
+                      </>
+                    )}
+                  </button>
+
+                  <p className="bid-terms-note">
+                    By placing a bid, you commit to purchasing the item at the bid amount if
+                    you are the highest bidder upon clearance.
+                  </p>
+                </form>
+              )}
+            </div>
+          ) : auction.status === 'UPCOMING' ? (
+            <div className="console-body console-disabled">
+              <div className="disabled-icon-wrap">
+                <Clock size={36} color="#f59e0b" />
+              </div>
+              <h4>Bidding Has Not Started</h4>
+              <p>This auction is currently UPCOMING. Bids can only be placed once the auction starts.</p>
+              <div className="countdown-pill">
+                <span>Opens: {formatDateTime(auction.startTime)}</span>
+              </div>
+              <button disabled className="btn-place-bid disabled-btn">
+                BIDDING OPENS SOON
+              </button>
+            </div>
+          ) : (
+            <div className="console-body console-disabled">
+              <div className="disabled-icon-wrap">
+                <Lock size={36} color="#94a3b8" />
+              </div>
+              <h4>Auction Closed</h4>
+              <p>
+                This auction has reached its conclusion. Clearance settlement is finalized.
+              </p>
+              <div className="final-clearing-box">
+                <span className="clearing-lbl">Final Clearance Price:</span>
+                <span className="clearing-val">{formatCurrency(auction.currentHighestBid)}</span>
+              </div>
+              <button disabled className="btn-place-bid disabled-btn">
+                BIDDING CLOSED
+              </button>
+            </div>
+          )}
+        </div>
+      </div>
+    </div>
+  );
+};

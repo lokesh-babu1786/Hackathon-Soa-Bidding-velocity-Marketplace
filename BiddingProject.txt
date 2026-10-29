@@ -1,0 +1,2143 @@
+
+
+# PS025 — Real-Time Distributed Bidding & Auction Clearance Engine
+
+## 1. What is the problem statement?
+
+**BidVelocity Marketplace** is an online auction system where users can participate in time-limited auctions.
+
+For example:
+
+> A laptop is listed for auction from 10:00 AM to 10:10 AM.
+> Users A, B and C continuously place bids.
+> The system must reject bids below the minimum amount, reject bids after the auction closes, determine the highest valid bidder fairly, and send the winning transaction to the Payment Service.
+
+The difficulty is that **many users may bid at the same time**, especially during the final seconds.
+
+Therefore, the system needs:
+
+* Authentication using JWT
+* Multiple independent microservices
+* PostgreSQL databases
+* Eureka Service Discovery
+* API Gateway
+* Load balancing
+* Inter-service communication
+* Concurrent bid handling
+* Deterministic auction closing
+* Payment processing
+* Unit tests
+* Integration tests
+* React frontend
+
+---
+
+# 2. Overall architecture
+
+Your final project should look approximately like this:
+
+```text
+                         ┌──────────────────┐
+                         │   React Frontend │
+                         │    Port 5173     │
+                         └────────┬─────────┘
+                                  │
+                                  ▼
+                         ┌──────────────────┐
+                         │   API Gateway    │
+                         │    Port 8000     │
+                         └────────┬─────────┘
+                                  │
+                         ┌────────▼─────────┐
+                         │ Eureka Server    │
+                         │    Port 8761     │
+                         └────────┬─────────┘
+                                  │
+             ┌────────────────────┼────────────────────┐
+             │                    │                    │
+             ▼                    ▼                    ▼
+      ┌─────────────┐      ┌─────────────┐      ┌─────────────┐
+      │ Auth Service│      │Auction      │      │ Bidding     │
+      │   :8001     │      │Service :8002│      │Service :8003│
+      └──────┬──────┘      └──────┬──────┘      └──────┬──────┘
+             │                    │                    │
+             ▼                    ▼                    ▼
+        authdb              auctiondb             biddingdb
+        PostgreSQL          PostgreSQL            PostgreSQL
+
+                                  │
+                                  │ Winner
+                                  ▼
+                           ┌─────────────┐
+                           │   Payment   │
+                           │ Service     │
+                           │    :8004    │
+                           └──────┬──────┘
+                                  │
+                                  ▼
+                              paymentdb
+                              PostgreSQL
+```
+
+---
+
+# 3. Services you need to create
+
+Create **six backend applications**.
+
+| Application     | Port | Purpose                |
+| --------------- | ---: | ---------------------- |
+| Eureka Server   | 8761 | Service discovery      |
+| API Gateway     | 8000 | Single entry point     |
+| Auth Service    | 8001 | Login + JWT            |
+| Auction Service | 8002 | Create/manage auctions |
+| Bidding Service | 8003 | Place/validate bids    |
+| Payment Service | 8004 | Process winner payment |
+
+And one frontend:
+
+| Application    | Port |
+| -------------- | ---: |
+| React Frontend | 5173 |
+
+---
+
+# 4. Tools you should use
+
+I recommend keeping the technology stack simple.
+
+### Backend
+
+* Java **17**
+* Spring Boot
+* Spring Web
+* Spring Data JPA
+* Spring Security
+* JWT
+* Maven
+* Spring Cloud
+* Eureka
+* Spring Cloud Gateway
+* Spring Cloud LoadBalancer
+* PostgreSQL
+* Hibernate
+
+### Frontend
+
+* React
+* Vite
+* JavaScript
+* Axios
+* React Router
+
+### Development/testing
+
+* Spring Tool Suite (STS)
+* PostgreSQL
+* pgAdmin
+* Postman
+* Git
+* GitHub
+
+You already have experience with **STS, Maven, PostgreSQL, Postman, Eureka, API Gateway and React**, so you can build this using the same approach as your earlier microservice projects.
+
+---
+
+# 5. Very important: Do NOT use Rail Fence
+
+You asked whether you should use **Rail Fence**.
+
+### No. ❌
+
+Rail Fence is a **classical transposition cipher** used in cryptography exercises.
+
+It has nothing to do with:
+
+```text
+JWT
+Microservices
+Eureka
+API Gateway
+PostgreSQL
+Auction processing
+Payment processing
+```
+
+For this project, use:
+
+```text
+JWT
+```
+
+for authentication.
+
+JWT is digitally **signed**, allowing the server to verify that the token has not been modified.
+
+So your project should NOT have:
+
+```text
+Rail Fence
+Caesar Cipher
+Playfair
+Vigenere
+AES
+```
+
+unless your faculty separately requires a cryptography component.
+
+---
+
+# 6. PostgreSQL architecture
+
+You have two options.
+
+## Recommended for this project
+
+Use **one PostgreSQL server** with separate databases:
+
+```text
+PostgreSQL Server
+       │
+       ├── authdb
+       ├── auctiondb
+       ├── biddingdb
+       └── paymentdb
+```
+
+This is easier to demonstrate on your laptop while still following the microservice idea of database ownership.
+
+---
+
+# 7. Create PostgreSQL databases
+
+Open pgAdmin or PostgreSQL Query Tool and create:
+
+```sql
+CREATE DATABASE authdb;
+CREATE DATABASE auctiondb;
+CREATE DATABASE biddingdb;
+CREATE DATABASE paymentdb;
+```
+
+You can verify:
+
+```text
+authdb
+auctiondb
+biddingdb
+paymentdb
+```
+
+---
+
+# 8. Connecting Spring Boot to PostgreSQL
+
+For example, inside **Auction Service**:
+
+`application.properties`
+
+```properties
+spring.application.name=AUCTION-SERVICE
+server.port=8002
+
+spring.datasource.url=jdbc:postgresql://localhost:5432/auctiondb
+spring.datasource.username=postgres
+spring.datasource.password=YOUR_PASSWORD
+
+spring.jpa.hibernate.ddl-auto=update
+spring.jpa.show-sql=true
+spring.jpa.properties.hibernate.format_sql=true
+
+eureka.client.service-url.defaultZone=http://localhost:8761/eureka/
+eureka.client.register-with-eureka=true
+eureka.client.fetch-registry=true
+```
+
+For Bidding:
+
+```properties
+spring.application.name=BIDDING-SERVICE
+server.port=8003
+
+spring.datasource.url=jdbc:postgresql://localhost:5432/biddingdb
+spring.datasource.username=postgres
+spring.datasource.password=YOUR_PASSWORD
+
+spring.jpa.hibernate.ddl-auto=update
+spring.jpa.show-sql=true
+
+eureka.client.service-url.defaultZone=http://localhost:8761/eureka/
+```
+
+For Payment:
+
+```properties
+spring.application.name=PAYMENT-SERVICE
+server.port=8004
+
+spring.datasource.url=jdbc:postgresql://localhost:5432/paymentdb
+spring.datasource.username=postgres
+spring.datasource.password=YOUR_PASSWORD
+
+spring.jpa.hibernate.ddl-auto=update
+
+eureka.client.service-url.defaultZone=http://localhost:8761/eureka/
+```
+
+**Use your actual PostgreSQL password.**
+
+---
+
+# 9. Backend project structure
+
+You should create these projects separately.
+
+```text
+BidVelocity/
+│
+├── Eureka-Server/
+│
+├── API-Gateway/
+│
+├── Auth-Service/
+│
+├── Auction-Service/
+│
+├── Bidding-Service/
+│
+├── Payment-Service/
+│
+└── Frontend/
+```
+
+---
+
+# 10. Auth Service
+
+The Auth Service handles:
+
+```text
+Register
+Login
+JWT generation
+User authentication
+```
+
+## Auth Service structure
+
+```text
+Auth-Service
+└── src/main/java/com/bidvelocity/auth
+    │
+    ├── AuthServiceApplication.java
+    │
+    ├── controller
+    │   └── AuthController.java
+    │
+    ├── entity
+    │   └── User.java
+    │
+    ├── repository
+    │   └── UserRepository.java
+    │
+    ├── service
+    │   └── AuthService.java
+    │
+    ├── security
+    │   ├── SecurityConfig.java
+    │   ├── JwtService.java
+    │   └── JwtAuthenticationFilter.java
+    │
+    └── dto
+        ├── LoginRequest.java
+        └── LoginResponse.java
+```
+
+---
+
+# 11. User table
+
+Your User entity can contain:
+
+```text
+User
+----------------
+id
+username
+email
+password
+role
+```
+
+Example:
+
+```text
+1 | lokesh | lokesh@gmail.com | encoded password | USER
+2 | admin  | admin@gmail.com  | encoded password | ADMIN
+```
+
+Use BCrypt for passwords.
+
+Do **not** store:
+
+```text
+admin123
+```
+
+as plain text in a real implementation.
+
+---
+
+# 12. Login flow
+
+The user enters:
+
+```text
+username
+password
+```
+
+Frontend sends:
+
+```text
+POST /auth/login
+```
+
+Auth Service verifies the credentials.
+
+If valid:
+
+```text
+JWT Token
+```
+
+is returned.
+
+Example:
+
+```text
+eyJhbGciOiJIUzI1NiJ9....
+```
+
+Frontend stores the token and sends it with protected requests:
+
+```http
+Authorization: Bearer <JWT>
+```
+
+---
+
+# 13. Auction Service
+
+This is one of your most important services.
+
+It manages:
+
+```text
+Create auction
+View auction
+Update auction
+Start auction
+Close auction
+View auction status
+```
+
+## Auction entity
+
+Create:
+
+```text
+Auction.java
+```
+
+with fields such as:
+
+```text
+id
+itemName
+description
+startingPrice
+currentHighestBid
+highestBidder
+startTime
+endTime
+status
+```
+
+Status can be:
+
+```text
+UPCOMING
+ACTIVE
+CLOSED
+```
+
+---
+
+# 14. Auction APIs
+
+Your Auction Controller can eventually have:
+
+```text
+POST   /auctions
+GET    /auctions
+GET    /auctions/{id}
+PUT    /auctions/{id}
+DELETE /auctions/{id}
+POST   /auctions/{id}/close
+```
+
+For example:
+
+```text
+POST http://localhost:8000/auctions
+```
+
+rather than directly accessing:
+
+```text
+http://localhost:8002
+```
+
+when using the Gateway.
+
+---
+
+# 15. Example auction
+
+Suppose:
+
+```text
+Item:
+Dell Laptop
+
+Starting Price:
+₹30,000
+
+Start:
+10:00 AM
+
+End:
+10:10 AM
+```
+
+The auction starts:
+
+```text
+UPCOMING
+   ↓
+ACTIVE
+   ↓
+CLOSED
+```
+
+---
+
+# 16. Bidding Service
+
+This service handles:
+
+```text
+Place bid
+Validate bid
+Get bid history
+Find highest bidder
+```
+
+Structure:
+
+```text
+Bidding-Service
+└── src/main/java/com/bidvelocity/bidding
+    │
+    ├── BiddingServiceApplication.java
+    │
+    ├── controller
+    │   └── BidController.java
+    │
+    ├── entity
+    │   └── Bid.java
+    │
+    ├── repository
+    │   └── BidRepository.java
+    │
+    ├── service
+    │   └── BidService.java
+    │
+    ├── client
+    │   └── AuctionClient.java
+    │
+    └── dto
+        └── BidRequest.java
+```
+
+---
+
+# 17. Bid entity
+
+Use:
+
+```text
+Bid
+----------------
+id
+auctionId
+bidderId
+amount
+bidTime
+status
+```
+
+Example:
+
+```text
+1 | 101 | 5 | 35000 | 10:05:10 | VALID
+2 | 101 | 7 | 37000 | 10:06:12 | VALID
+3 | 101 | 8 | 36000 | 10:06:30 | REJECTED
+```
+
+---
+
+# 18. How bid validation works
+
+Suppose current bid is:
+
+```text
+₹37,000
+```
+
+User sends:
+
+```text
+₹35,000
+```
+
+The Bidding Service rejects it:
+
+```text
+Bid must be greater than current highest bid
+```
+
+If user sends:
+
+```text
+₹40,000
+```
+
+then:
+
+```text
+VALID
+```
+
+---
+
+# 19. Bidding → Auction communication
+
+This is required by your problem statement.
+
+```text
+Bidding Service
+      |
+      | Is auction active?
+      | What is current price?
+      ↓
+Auction Service
+```
+
+For example:
+
+```text
+GET /auctions/101
+```
+
+Bidding Service checks:
+
+```text
+status == ACTIVE
+```
+
+and:
+
+```text
+current bid < new bid
+```
+
+Then it accepts the bid.
+
+---
+
+# 20. Concurrency — very important
+
+This is one of the things that can make your project impressive during the final review.
+
+Imagine:
+
+```text
+User A → ₹50,000
+User B → ₹52,000
+User C → ₹55,000
+User D → ₹53,000
+```
+
+all arriving almost simultaneously.
+
+You cannot simply write:
+
+```text
+read current bid
+calculate
+save
+```
+
+without considering concurrency.
+
+Use database transaction/concurrency control.
+
+For example, your Auction entity can use:
+
+```java
+@Version
+private Long version;
+```
+
+This provides optimistic locking.
+
+You can also use:
+
+```java
+@Transactional
+```
+
+for bid-processing operations.
+
+---
+
+# 21. Fair auction closing
+
+This is another major requirement.
+
+Suppose:
+
+```text
+Auction ends at:
+
+10:10:00
+```
+
+A bid arriving at:
+
+```text
+10:10:01
+```
+
+must be rejected.
+
+Your backend should compare the **server's time**, not trust the frontend clock.
+
+Conceptually:
+
+```text
+currentServerTime < auction.endTime
+```
+
+→ Accept bid
+
+```text
+currentServerTime >= auction.endTime
+```
+
+→ Reject bid
+
+This prevents users from manipulating their computer's clock.
+
+---
+
+# 22. Determining the winner
+
+When auction closes:
+
+```text
+Auction CLOSED
+       ↓
+Find highest VALID bid
+       ↓
+Highest bidder = Winner
+       ↓
+Send winner information
+       ↓
+Payment Service
+```
+
+Example:
+
+```text
+Bidder A → ₹50,000
+Bidder B → ₹60,000
+Bidder C → ₹55,000
+```
+
+Winner:
+
+```text
+Bidder B
+₹60,000
+```
+
+---
+
+# 23. Payment Service
+
+Payment Service should handle:
+
+```text
+Create payment
+Process payment
+Payment status
+Payment history
+```
+
+For an academic project, **do not connect a real payment gateway unless your faculty specifically requires it**.
+
+You can implement a simulated payment:
+
+```text
+PENDING
+   ↓
+PROCESSING
+   ↓
+SUCCESS
+```
+
+or:
+
+```text
+FAILED
+```
+
+---
+
+# 24. Payment entity
+
+Create:
+
+```text
+Payment.java
+```
+
+Fields:
+
+```text
+id
+auctionId
+winnerId
+amount
+paymentDate
+paymentStatus
+transactionReference
+```
+
+Example:
+
+```text
+Payment
+------------------------------------------
+1
+101
+7
+60000
+2026-08-27
+SUCCESS
+TXN-101-ABC123
+```
+
+---
+
+# 25. Bidding → Payment
+
+Your problem statement specifically says:
+
+```text
+Bidding -> Auction -> Payment
+```
+
+A good flow is:
+
+```text
+User
+ |
+ | Place Bid
+ ↓
+Bidding Service
+ |
+ | Check Auction
+ ↓
+Auction Service
+ |
+ | Auction closes
+ ↓
+Winner determined
+ |
+ ↓
+Payment Service
+ |
+ ↓
+Payment SUCCESS
+```
+
+---
+
+# 26. Eureka Server
+
+Create:
+
+```text
+MS-Eureka-Server
+```
+
+Port:
+
+```text
+8761
+```
+
+Run this first.
+
+Then open:
+
+```text
+http://localhost:8761
+```
+
+You should see your registered services.
+
+Eventually:
+
+```text
+AUCTION-SERVICE
+BIDDING-SERVICE
+PAYMENT-SERVICE
+AUTH-SERVICE
+MS-API-GATEWAY
+```
+
+---
+
+# 27. API Gateway
+
+Use:
+
+```text
+Port 8000
+```
+
+The frontend should communicate with:
+
+```text
+http://localhost:8000
+```
+
+not directly with every microservice.
+
+Conceptually:
+
+```text
+React
+  ↓
+localhost:8000
+  ↓
+Eureka
+  ↓
+Correct Service
+```
+
+---
+
+# 28. Gateway routes
+
+Eventually configure routes similar to:
+
+```text
+/auth/**      → AUTH-SERVICE
+/auctions/**  → AUCTION-SERVICE
+/bids/**      → BIDDING-SERVICE
+/payments/**  → PAYMENT-SERVICE
+```
+
+For example:
+
+```text
+POST http://localhost:8000/auth/login
+```
+
+goes to:
+
+```text
+AUTH-SERVICE
+```
+
+And:
+
+```text
+POST http://localhost:8000/bids
+```
+
+goes to:
+
+```text
+BIDDING-SERVICE
+```
+
+---
+
+# 29. Load balancing
+
+This is another requirement.
+
+Suppose you create two Bidding Service instances:
+
+```text
+Bidding Service 1 → 8003
+Bidding Service 2 → 8013
+```
+
+Both register with Eureka as:
+
+```text
+BIDDING-SERVICE
+```
+
+Then:
+
+```text
+                  ┌── Bidding :8003
+Gateway → Eureka ─┤
+                  └── Bidding :8013
+```
+
+Spring Cloud LoadBalancer can distribute requests.
+
+This demonstrates that your system can handle high bidding traffic better than a single instance.
+
+---
+
+# 30. Frontend
+
+Create:
+
+```text
+Frontend
+```
+
+using:
+
+```bash
+npm create vite@latest frontend
+```
+
+Select:
+
+```text
+React
+JavaScript
+```
+
+Install:
+
+```bash
+npm install
+npm install axios
+npm install react-router-dom
+```
+
+Run:
+
+```bash
+npm run dev
+```
+
+Frontend:
+
+```text
+http://localhost:5173
+```
+
+---
+
+# 31. Frontend structure
+
+I recommend:
+
+```text
+frontend/
+│
+├── src/
+│   │
+│   ├── components/
+│   │   ├── Navbar.jsx
+│   │   ├── AuctionCard.jsx
+│   │   ├── BidForm.jsx
+│   │   └── ProtectedRoute.jsx
+│   │
+│   ├── pages/
+│   │   ├── Login.jsx
+│   │   ├── Register.jsx
+│   │   ├── Home.jsx
+│   │   ├── Auctions.jsx
+│   │   ├── AuctionDetails.jsx
+│   │   ├── CreateAuction.jsx
+│   │   ├── MyBids.jsx
+│   │   ├── Winner.jsx
+│   │   └── Payment.jsx
+│   │
+│   ├── services/
+│   │   ├── api.js
+│   │   ├── authService.js
+│   │   ├── auctionService.js
+│   │   ├── bidService.js
+│   │   └── paymentService.js
+│   │
+│   ├── App.jsx
+│   ├── main.jsx
+│   └── index.css
+│
+├── package.json
+└── vite.config.js
+```
+
+---
+
+# 32. Frontend pages
+
+### 1. Login
+
+```text
+Username
+Password
+[Login]
+```
+
+### 2. Register
+
+```text
+Username
+Email
+Password
+[Register]
+```
+
+### 3. Home
+
+Show:
+
+```text
+Active Auctions
+Upcoming Auctions
+Closed Auctions
+```
+
+### 4. Auction Details
+
+Example:
+
+```text
+Dell Laptop
+
+Starting Price: ₹30,000
+Current Bid: ₹55,000
+
+Ends in:
+00:03:21
+
+[Enter Bid]
+[Place Bid]
+```
+
+### 5. My Bids
+
+```text
+Auction       Bid          Status
+Laptop        ₹40,000      Outbid
+Phone         ₹25,000      Winning
+Watch         ₹10,000      Lost
+```
+
+### 6. Payment
+
+For winner:
+
+```text
+Congratulations!
+
+You won:
+Dell Laptop
+
+Winning Amount:
+₹60,000
+
+[Pay Now]
+```
+
+---
+
+# 33. Real-time bidding
+
+The phrase **real-time bidding** does not necessarily mean you must immediately implement WebSockets.
+
+For your first version, use:
+
+```text
+REST API
++
+periodic refresh
+```
+
+For example, frontend requests current auction information every few seconds.
+
+If your faculty expects actual real-time updates, you can later add:
+
+```text
+WebSocket
+```
+
+or:
+
+```text
+STOMP
+```
+
+But **don't start with WebSockets**. Get the REST-based system working first.
+
+---
+
+# 34. Recommended development order
+
+This is extremely important.
+
+**Do not create all six projects and then try to connect everything at once.**
+
+Follow this order.
+
+---
+
+## PHASE 1 — Project setup
+
+Create:
+
+```text
+1. Eureka Server
+2. API Gateway
+3. Auth Service
+4. Auction Service
+5. Bidding Service
+6. Payment Service
+7. React Frontend
+```
+
+Don't implement complicated business logic yet.
+
+---
+
+# 35. PHASE 2 — PostgreSQL
+
+Create:
+
+```text
+authdb
+auctiondb
+biddingdb
+paymentdb
+```
+
+Connect each service to its database.
+
+Test that tables are automatically created.
+
+---
+
+# 36. PHASE 3 — Eureka
+
+Start:
+
+```text
+Eureka Server
+```
+
+Then:
+
+```text
+Auth Service
+Auction Service
+Bidding Service
+Payment Service
+```
+
+Check:
+
+```text
+http://localhost:8761
+```
+
+Make sure services appear.
+
+---
+
+# 37. PHASE 4 — Gateway
+
+Configure:
+
+```text
+/auth/**
+/auctions/**
+/bids/**
+/payments/**
+```
+
+Then test everything through:
+
+```text
+localhost:8000
+```
+
+---
+
+# 38. PHASE 5 — JWT
+
+Implement:
+
+```text
+Register
+Login
+JWT generation
+JWT validation
+SecurityConfig
+JWT filter
+```
+
+Test using Postman.
+
+Example:
+
+```text
+POST
+http://localhost:8000/auth/login
+```
+
+Response:
+
+```text
+{
+    "token": "eyJhbGciOi..."
+}
+```
+
+---
+
+# 39. PHASE 6 — Auction Service
+
+Implement:
+
+```text
+Create auction
+List auctions
+Get auction
+Update auction
+Close auction
+```
+
+Test with Postman.
+
+---
+
+# 40. PHASE 7 — Bidding Service
+
+Implement:
+
+```text
+Place bid
+Validate auction
+Validate bid amount
+Validate auction time
+Save bid
+Update highest bid
+```
+
+Test:
+
+```text
+POST /bids
+```
+
+---
+
+# 41. PHASE 8 — Concurrency
+
+Then add:
+
+```text
+@Transactional
+@Version
+```
+
+and appropriate database constraints.
+
+Test simultaneous bids.
+
+This is where you demonstrate:
+
+> "The system handles high-concurrency bidding."
+
+---
+
+# 42. PHASE 9 — Payment
+
+Implement:
+
+```text
+Winner
+Payment creation
+Payment processing
+Payment status
+```
+
+Test:
+
+```text
+POST /payments
+```
+
+---
+
+# 43. PHASE 10 — Frontend
+
+Only after your backend APIs work properly should you build the complete frontend.
+
+Connect:
+
+```text
+React
+ ↓
+Axios
+ ↓
+API Gateway
+ ↓
+Microservices
+ ↓
+PostgreSQL
+```
+
+---
+
+# 44. PHASE 11 — Tests
+
+You need two types.
+
+### Unit Tests
+
+Test individual methods.
+
+Example:
+
+```text
+testBidGreaterThanCurrentBid()
+testBidLowerThanCurrentBid()
+testBidAfterAuctionClosed()
+testPaymentSuccess()
+```
+
+### Integration Tests
+
+Test actual service/API behavior.
+
+For example:
+
+```text
+Login
+ ↓
+JWT
+ ↓
+Create Auction
+ ↓
+Place Bid
+ ↓
+Close Auction
+ ↓
+Winner
+ ↓
+Payment
+```
+
+---
+
+# 45. FIRST REVIEW — What should you show?
+
+This is very important.
+
+**Do NOT try to show the completed project in First Review.**
+
+Your first review should demonstrate that the architecture and core foundation are working.
+
+I recommend showing:
+
+### First Review presentation
+
+#### Slide 1 — Title
+
+```text
+PS025
+Real-Time Distributed Bidding & Auction Clearance Engine
+```
+
+Team members.
+
+---
+
+### Slide 2 — Problem Statement
+
+Explain:
+
+```text
+Traditional auction systems face problems with:
+
+• High concurrent bidding
+• Invalid bids
+• Auction closing fairness
+• Authentication
+• Service scalability
+• Payment processing
+```
+
+---
+
+### Slide 3 — Objectives
+
+Show:
+
+```text
+JWT Authentication
+Auction Management
+Bid Processing
+Winner Determination
+Payment Processing
+Service Discovery
+API Gateway
+Load Balancing
+Testing
+Deployment
+```
+
+---
+
+### Slide 4 — Architecture
+
+Show the architecture diagram:
+
+```text
+React
+  ↓
+API Gateway
+  ↓
+Eureka
+  ↓
+Auth / Auction / Bidding / Payment
+  ↓
+PostgreSQL
+```
+
+This should be one of your strongest slides.
+
+---
+
+### Slide 5 — Technologies
+
+```text
+Java 17
+Spring Boot
+Spring Security
+JWT
+Spring Cloud
+Eureka
+API Gateway
+PostgreSQL
+React
+Vite
+Axios
+Maven
+Postman
+Git/GitHub
+```
+
+---
+
+### Slide 6 — Database design
+
+Show:
+
+```text
+User
+Auction
+Bid
+Payment
+```
+
+and their relationships.
+
+---
+
+### Slide 7 — Current implementation
+
+For the first review, aim to have:
+
+```text
+✅ Projects created
+✅ Eureka working
+✅ Services registered
+✅ Gateway working
+✅ PostgreSQL connected
+✅ Auth Service created
+✅ JWT login working
+✅ Auction Service basic CRUD working
+```
+
+That is already a strong First Review.
+
+---
+
+# 46. What to actually demonstrate in First Review
+
+Don't just show PowerPoint.
+
+Do a live demonstration.
+
+### Demo 1
+
+Open:
+
+```text
+http://localhost:8761
+```
+
+Show:
+
+```text
+AUTH-SERVICE
+AUCTION-SERVICE
+BIDDING-SERVICE
+PAYMENT-SERVICE
+API-GATEWAY
+```
+
+registered.
+
+### Demo 2
+
+Postman:
+
+```text
+POST /auth/login
+```
+
+Show JWT.
+
+### Demo 3
+
+Use JWT to access a protected endpoint.
+
+### Demo 4
+
+Create an auction:
+
+```text
+POST /auctions
+```
+
+### Demo 5
+
+Show PostgreSQL/pgAdmin and the created auction record.
+
+That is enough for a good first milestone.
+
+---
+
+# 47. FINAL REVIEW — What should be complete?
+
+For final review, demonstrate the entire flow.
+
+```text
+Register
+   ↓
+Login
+   ↓
+JWT
+   ↓
+View auctions
+   ↓
+Create auction
+   ↓
+Place bid
+   ↓
+Validate bid
+   ↓
+Concurrent bids
+   ↓
+Auction closes
+   ↓
+Winner determined
+   ↓
+Payment
+   ↓
+Payment successful
+```
+
+And show:
+
+```text
+Eureka
+Gateway
+Load Balancing
+PostgreSQL
+React UI
+Unit Tests
+Integration Tests
+```
+
+---
+
+# 48. Final demonstration scenario
+
+Prepare **one complete scenario** for the faculty.
+
+For example:
+
+### Auction
+
+```text
+Item: Dell Laptop
+Starting Price: ₹30,000
+Duration: 5 minutes
+```
+
+### Users
+
+```text
+User A
+User B
+User C
+```
+
+### Bids
+
+```text
+A → ₹35,000
+B → ₹40,000
+C → ₹38,000
+A → ₹45,000
+B → ₹50,000
+```
+
+Highest valid bid:
+
+```text
+₹50,000
+```
+
+Auction closes.
+
+Winner:
+
+```text
+User B
+```
+
+Payment:
+
+```text
+₹50,000
+SUCCESS
+```
+
+This makes the whole system very easy to explain.
+
+---
+
+# 49. What happens if someone sends an invalid bid?
+
+Demonstrate this in final review.
+
+Current bid:
+
+```text
+₹50,000
+```
+
+Send:
+
+```text
+₹45,000
+```
+
+Response:
+
+```text
+Bid rejected:
+Bid must be higher than current bid.
+```
+
+Then after auction closes:
+
+```text
+₹60,000
+```
+
+Response:
+
+```text
+Auction is closed.
+Bid rejected.
+```
+
+This directly demonstrates two of your business requirements:
+
+> Prevent invalid bids
+
+and
+
+> Ensure fair auction closing.
+
+---
+
+# 50. What happens with simultaneous bids?
+
+You can demonstrate:
+
+```text
+User A → ₹60,000
+User B → ₹65,000
+User C → ₹70,000
+```
+
+sent very close together.
+
+Your backend should ensure that the final state is consistent.
+
+For example:
+
+```text
+Highest Bid = ₹70,000
+Winner = User C
+```
+
+This is where you explain:
+
+```text
+@Transactional
+Optimistic Locking
+@Version
+Database consistency
+```
+
+---
+
+# 51. Load balancing final demo
+
+Run:
+
+```text
+Bidding Service Instance 1 → 8003
+Bidding Service Instance 2 → 8013
+```
+
+Both registered in Eureka.
+
+Then send multiple requests through:
+
+```text
+http://localhost:8000/bids
+```
+
+Explain:
+
+```text
+API Gateway
+      ↓
+Eureka
+      ↓
+Load Balancer
+      ↓
+Bidding Instance 1 / Instance 2
+```
+
+This directly satisfies:
+
+> Enable Load Balancing.
+
+---
+
+# 52. Your final folder structure
+
+I recommend having:
+
+```text
+PS025-BidVelocity/
+│
+├── Eureka-Server/
+│
+├── API-Gateway/
+│
+├── Auth-Service/
+│
+├── Auction-Service/
+│
+├── Bidding-Service/
+│
+├── Payment-Service/
+│
+├── Frontend/
+│
+├── documentation/
+│   ├── architecture.png
+│   ├── usecase-diagram.png
+│   ├── class-diagram.png
+│   ├── sequence-diagram.png
+│   ├── er-diagram.png
+│   └── api-documentation.pdf
+│
+└── README.md
+```
+
+---
+
+# 53. Diagrams you should prepare
+
+For the project report/reviews, prepare at least:
+
+### 1. Use Case Diagram
+
+Actors:
+
+```text
+User
+Admin
+Payment System
+```
+
+---
+
+### 2. System Architecture Diagram
+
+```text
+React
+ ↓
+Gateway
+ ↓
+Eureka
+ ↓
+Microservices
+ ↓
+PostgreSQL
+```
+
+---
+
+### 3. ER Diagram
+
+```text
+User
+ |
+ | places
+ ↓
+Bid
+ |
+ | belongs to
+ ↓
+Auction
+ |
+ | generates
+ ↓
+Payment
+```
+
+---
+
+### 4. Sequence Diagram
+
+Show:
+
+```text
+User
+ ↓
+Frontend
+ ↓
+Gateway
+ ↓
+Bidding Service
+ ↓
+Auction Service
+ ↓
+Payment Service
+```
+
+---
+
+# 54. Suggested API list
+
+By the final review, aim for something like this:
+
+### Auth
+
+```text
+POST /auth/register
+POST /auth/login
+```
+
+### Auction
+
+```text
+POST   /auctions
+GET    /auctions
+GET    /auctions/{id}
+PUT    /auctions/{id}
+DELETE /auctions/{id}
+POST   /auctions/{id}/close
+```
+
+### Bidding
+
+```text
+POST /bids
+GET  /bids/auction/{auctionId}
+GET  /bids/user/{userId}
+GET  /bids/highest/{auctionId}
+```
+
+### Payment
+
+```text
+POST /payments
+GET  /payments/{id}
+GET  /payments/user/{userId}
+PUT  /payments/{id}/status
+```
+
+---
+
+# 55. The most important development roadmap
+
+Follow this exact order:
+
+```text
+STEP 1
+Create all Spring Boot projects
+        ↓
+STEP 2
+Configure Maven dependencies
+        ↓
+STEP 3
+Create PostgreSQL databases
+        ↓
+STEP 4
+Connect PostgreSQL
+        ↓
+STEP 5
+Create Eureka Server
+        ↓
+STEP 6
+Register all microservices
+        ↓
+STEP 7
+Create API Gateway
+        ↓
+STEP 8
+Configure Gateway routes
+        ↓
+STEP 9
+Implement Auth + JWT
+        ↓
+STEP 10
+Implement Auction Service
+        ↓
+STEP 11
+Implement Bidding Service
+        ↓
+STEP 12
+Connect Bidding → Auction
+        ↓
+STEP 13
+Implement auction closing
+        ↓
+STEP 14
+Implement Payment Service
+        ↓
+STEP 15
+Connect Winner → Payment
+        ↓
+STEP 16
+Add concurrency control
+        ↓
+STEP 17
+Add Load Balancing
+        ↓
+STEP 18
+Create React Frontend
+        ↓
+STEP 19
+Connect React → Gateway
+        ↓
+STEP 20
+Unit Tests
+        ↓
+STEP 21
+Integration Tests
+        ↓
+STEP 22
+Deployment
+        ↓
+FINAL DEMO
+```
+
+## Your immediate target
+
+Don't start with the frontend, WebSockets, load balancing, or complicated payment logic.
+
+For **First Review**, get these working first:
+
+```text
+┌─────────────────────────────────────┐
+│ FIRST REVIEW TARGET                 │
+├─────────────────────────────────────┤
+│ ✅ Eureka Server                    │
+│ ✅ API Gateway                      │
+│ ✅ Auth Service                     │
+│ ✅ JWT Login                        │
+│ ✅ Auction Service                  │
+│ ✅ PostgreSQL                       │
+│ ✅ Auction CRUD                     │
+│ ✅ Eureka registration              │
+│ ✅ Gateway routing                  │
+│ ✅ Postman demonstration            │
+└─────────────────────────────────────┘
+```
+
+Then after the first review:
+
+```text
+Bidding
+   ↓
+Concurrency
+   ↓
+Auction Closing
+   ↓
+Winner
+   ↓
+Payment
+   ↓
+Load Balancing
+   ↓
+React
+   ↓
+Testing
+   ↓
+Deployment
+```
+
+**That is the safest way to complete PS025 without getting overwhelmed.**
