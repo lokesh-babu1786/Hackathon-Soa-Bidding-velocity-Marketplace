@@ -6,6 +6,7 @@ import com.bidvelocity.auction.dto.AuctionResponse;
 import com.bidvelocity.auction.dto.PaymentRequest;
 import com.bidvelocity.auction.entity.Auction;
 import com.bidvelocity.auction.entity.AuctionStatus;
+import com.bidvelocity.auction.exception.ResourceNotFoundException;
 import com.bidvelocity.auction.repository.AuctionRepository;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -36,6 +37,10 @@ public class AuctionService {
     }
 
     public AuctionResponse createAuction(AuctionRequest request) {
+        if (request.getItemName() == null || request.getItemName().trim().isEmpty()) {
+            throw new IllegalArgumentException("Item name is required");
+        }
+
         if (request.getStartingPrice() == null || request.getStartingPrice().compareTo(BigDecimal.ZERO) <= 0) {
             throw new IllegalArgumentException("Starting price must be greater than zero");
         }
@@ -101,6 +106,22 @@ public class AuctionService {
             throw new IllegalStateException("Only UPCOMING auctions can be updated");
         }
 
+        if (auction.getHighestBidder() != null || auction.getCurrentHighestBid().compareTo(auction.getStartingPrice()) > 0) {
+            throw new IllegalStateException("Cannot edit auction once bidding has started");
+        }
+
+        if (request.getItemName() == null || request.getItemName().trim().isEmpty()) {
+            throw new IllegalArgumentException("Item name is required");
+        }
+
+        if (request.getStartingPrice() == null || request.getStartingPrice().compareTo(BigDecimal.ZERO) <= 0) {
+            throw new IllegalArgumentException("Starting price must be greater than zero");
+        }
+
+        if (request.getStartTime() == null || request.getEndTime() == null) {
+            throw new IllegalArgumentException("Start time and end time are required");
+        }
+
         if (!request.getEndTime().isAfter(request.getStartTime())) {
             throw new IllegalArgumentException("Auction end time must be after start time");
         }
@@ -123,7 +144,11 @@ public class AuctionService {
         checkOwnership(auction);
 
         if (auction.getStatus() == AuctionStatus.ACTIVE) {
-            throw new IllegalStateException("Active auction cannot be deleted");
+            throw new IllegalStateException("Active auction cannot be deleted while bidding is active");
+        }
+
+        if (auction.getHighestBidder() != null || auction.getCurrentHighestBid().compareTo(auction.getStartingPrice()) > 0) {
+            throw new IllegalStateException("Cannot delete auction that has bids, active bidding, or payment records");
         }
 
         auctionRepository.delete(auction);
@@ -250,7 +275,7 @@ public class AuctionService {
         // Allow ADMIN role to manage any auction
         boolean isAdmin = authentication.getAuthorities().stream()
                 .map(GrantedAuthority::getAuthority)
-                .anyMatch(a -> a.equals("ROLE_ADMIN"));
+                .anyMatch(a -> a.equalsIgnoreCase("ROLE_ADMIN") || a.equalsIgnoreCase("ADMIN"));
 
         if (isAdmin) {
             return;
@@ -274,7 +299,7 @@ public class AuctionService {
 
     private Auction findAuction(Long id) {
         return auctionRepository.findById(id)
-                .orElseThrow(() -> new IllegalArgumentException("Auction not found with id: " + id));
+                .orElseThrow(() -> new ResourceNotFoundException("Auction not found with id: " + id));
     }
 
     private AuctionResponse convertToResponse(Auction auction) {

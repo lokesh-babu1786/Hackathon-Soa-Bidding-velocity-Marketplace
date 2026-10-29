@@ -9,6 +9,7 @@ import { Dashboard } from './pages/Dashboard';
 import { AuctionList } from './pages/AuctionList';
 import { AuctionDetails } from './pages/AuctionDetails';
 import { CreateAuction } from './pages/CreateAuction';
+import { EditAuction } from './pages/EditAuction';
 import { MyBids } from './pages/MyBids';
 import { MyAuctions } from './pages/MyAuctions';
 import { PaymentPage } from './pages/PaymentPage';
@@ -52,6 +53,14 @@ export function App() {
                 element={
                   <ProtectedRoute>
                     <CreateAuction />
+                  </ProtectedRoute>
+                }
+              />
+              <Route
+                path="/edit-auction/:id"
+                element={
+                  <ProtectedRoute>
+                    <EditAuction />
                   </ProtectedRoute>
                 }
               />

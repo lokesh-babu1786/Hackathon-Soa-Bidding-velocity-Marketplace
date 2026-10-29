@@ -118,6 +118,7 @@ public class JwtAuthenticationFilter extends OncePerRequestFilter {
         // Public GET requests for auction browsing
         if ("GET".equalsIgnoreCase(method)) {
             if (path.equals("/auctions")
+                    || path.equals("/auctions/instance-info")
                     || path.matches("^/auctions/\\d+$")
                     || path.matches("^/auctions/\\d+/status$")) {
                 return true;

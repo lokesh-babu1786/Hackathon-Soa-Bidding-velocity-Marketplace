@@ -6,6 +6,7 @@ import com.bidvelocity.auction.dto.AuctionResponse;
 import com.bidvelocity.auction.dto.PaymentRequest;
 import com.bidvelocity.auction.entity.Auction;
 import com.bidvelocity.auction.entity.AuctionStatus;
+import com.bidvelocity.auction.exception.ResourceNotFoundException;
 import com.bidvelocity.auction.repository.AuctionRepository;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -16,11 +17,13 @@ import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
+import org.springframework.security.core.authority.SimpleGrantedAuthority;
 import org.springframework.security.core.context.SecurityContextHolder;
 
 import java.math.BigDecimal;
 import java.time.LocalDateTime;
 import java.util.Collections;
+import java.util.List;
 import java.util.Optional;
 
 import static org.junit.jupiter.api.Assertions.*;
@@ -213,5 +216,197 @@ class AuctionServiceTest {
 
         assertTrue(exception.getMessage().contains("Bid must be higher than current highest bid"));
         verify(auctionRepository, never()).save(any(Auction.class));
+    }
+
+    @Test
+    @DisplayName("Get auction by ID returns auction response when found")
+    void getAuctionByIdFound() {
+        when(auctionRepository.findById(1L)).thenReturn(Optional.of(sampleAuction));
+
+        AuctionResponse response = auctionService.getAuctionById(1L);
+
+        assertNotNull(response);
+        assertEquals(1L, response.getId());
+        assertEquals("BMW 3 Series", response.getItemName());
+    }
+
+    @Test
+    @DisplayName("Get auction by ID throws ResourceNotFoundException (404) when not found")
+    void getAuctionByIdNotFoundThrows404() {
+        when(auctionRepository.findById(999L)).thenReturn(Optional.empty());
+
+        assertThrows(ResourceNotFoundException.class, () -> auctionService.getAuctionById(999L));
+    }
+
+    @Test
+    @DisplayName("Update auction updates permitted fields for authorized seller")
+    void updateAuctionSuccess() {
+        when(auctionRepository.findById(1L)).thenReturn(Optional.of(sampleAuction));
+        when(auctionRepository.save(any(Auction.class))).thenAnswer(invocation -> invocation.getArgument(0));
+
+        AuctionRequest updateReq = new AuctionRequest();
+        updateReq.setItemName("BMW 3 Series 2024 Updated");
+        updateReq.setDescription("Updated luxury description");
+        updateReq.setStartingPrice(BigDecimal.valueOf(520000.00));
+        updateReq.setStartTime(LocalDateTime.now().plusHours(1));
+        updateReq.setEndTime(LocalDateTime.now().plusHours(6));
+
+        AuctionResponse response = auctionService.updateAuction(1L, updateReq);
+
+        assertNotNull(response);
+        assertEquals("BMW 3 Series 2024 Updated", response.getItemName());
+        assertEquals("Updated luxury description", response.getDescription());
+        assertEquals(BigDecimal.valueOf(520000.00), response.getStartingPrice());
+        assertEquals(10L, response.getSellerId());
+        verify(auctionRepository, times(1)).save(sampleAuction);
+    }
+
+    @Test
+    @DisplayName("Update auction allows ADMIN role even if not owner")
+    void updateAuctionAdminSuccess() {
+        SecurityContextHolder.getContext().setAuthentication(
+                new UsernamePasswordAuthenticationToken(999L, null, List.of(new SimpleGrantedAuthority("ROLE_ADMIN")))
+        );
+
+        when(auctionRepository.findById(1L)).thenReturn(Optional.of(sampleAuction));
+        when(auctionRepository.save(any(Auction.class))).thenAnswer(invocation -> invocation.getArgument(0));
+
+        AuctionRequest updateReq = new AuctionRequest();
+        updateReq.setItemName("Admin Edited Auction");
+        updateReq.setDescription("Edited by admin");
+        updateReq.setStartingPrice(BigDecimal.valueOf(510000.00));
+        updateReq.setStartTime(LocalDateTime.now().plusHours(1));
+        updateReq.setEndTime(LocalDateTime.now().plusHours(4));
+
+        AuctionResponse response = auctionService.updateAuction(1L, updateReq);
+
+        assertNotNull(response);
+        assertEquals("Admin Edited Auction", response.getItemName());
+        verify(auctionRepository, times(1)).save(sampleAuction);
+    }
+
+    @Test
+    @DisplayName("Update auction rejects non-owner with SecurityException (403)")
+    void updateAuctionUnauthorizedRejected() {
+        SecurityContextHolder.getContext().setAuthentication(
+                new UsernamePasswordAuthenticationToken(99L, null, Collections.emptyList())
+        );
+        when(auctionRepository.findById(1L)).thenReturn(Optional.of(sampleAuction));
+
+        AuctionRequest updateReq = new AuctionRequest();
+        updateReq.setItemName("Hacked Title");
+        updateReq.setStartingPrice(BigDecimal.valueOf(100.00));
+        updateReq.setStartTime(LocalDateTime.now().plusHours(1));
+        updateReq.setEndTime(LocalDateTime.now().plusHours(4));
+
+        assertThrows(SecurityException.class, () -> auctionService.updateAuction(1L, updateReq));
+        verify(auctionRepository, never()).save(any(Auction.class));
+    }
+
+    @Test
+    @DisplayName("Update auction rejects editing ACTIVE auction")
+    void updateAuctionActiveRejected() {
+        sampleAuction.setStatus(AuctionStatus.ACTIVE);
+        when(auctionRepository.findById(1L)).thenReturn(Optional.of(sampleAuction));
+
+        AuctionRequest updateReq = new AuctionRequest();
+        updateReq.setItemName("New Title");
+        updateReq.setStartingPrice(BigDecimal.valueOf(500000.00));
+        updateReq.setStartTime(LocalDateTime.now().plusHours(1));
+        updateReq.setEndTime(LocalDateTime.now().plusHours(4));
+
+        IllegalStateException ex = assertThrows(IllegalStateException.class, () ->
+                auctionService.updateAuction(1L, updateReq)
+        );
+        assertTrue(ex.getMessage().contains("Only UPCOMING"));
+        verify(auctionRepository, never()).save(any(Auction.class));
+    }
+
+    @Test
+    @DisplayName("Update auction rejects editing CLOSED auction")
+    void updateAuctionClosedRejected() {
+        sampleAuction.setStatus(AuctionStatus.CLOSED);
+        when(auctionRepository.findById(1L)).thenReturn(Optional.of(sampleAuction));
+
+        AuctionRequest updateReq = new AuctionRequest();
+        updateReq.setItemName("New Title");
+        updateReq.setStartingPrice(BigDecimal.valueOf(500000.00));
+        updateReq.setStartTime(LocalDateTime.now().plusHours(1));
+        updateReq.setEndTime(LocalDateTime.now().plusHours(4));
+
+        assertThrows(IllegalStateException.class, () -> auctionService.updateAuction(1L, updateReq));
+        verify(auctionRepository, never()).save(any(Auction.class));
+    }
+
+    @Test
+    @DisplayName("Delete auction deletes UPCOMING auction for authorized seller")
+    void deleteAuctionSuccess() {
+        when(auctionRepository.findById(1L)).thenReturn(Optional.of(sampleAuction));
+
+        auctionService.deleteAuction(1L);
+
+        verify(auctionRepository, times(1)).delete(sampleAuction);
+    }
+
+    @Test
+    @DisplayName("Delete auction allows ADMIN role")
+    void deleteAuctionAdminSuccess() {
+        SecurityContextHolder.getContext().setAuthentication(
+                new UsernamePasswordAuthenticationToken(999L, null, List.of(new SimpleGrantedAuthority("ROLE_ADMIN")))
+        );
+        when(auctionRepository.findById(1L)).thenReturn(Optional.of(sampleAuction));
+
+        auctionService.deleteAuction(1L);
+
+        verify(auctionRepository, times(1)).delete(sampleAuction);
+    }
+
+    @Test
+    @DisplayName("Delete auction rejects non-owner with SecurityException (403)")
+    void deleteAuctionUnauthorizedRejected() {
+        SecurityContextHolder.getContext().setAuthentication(
+                new UsernamePasswordAuthenticationToken(99L, null, Collections.emptyList())
+        );
+        when(auctionRepository.findById(1L)).thenReturn(Optional.of(sampleAuction));
+
+        assertThrows(SecurityException.class, () -> auctionService.deleteAuction(1L));
+        verify(auctionRepository, never()).delete(any(Auction.class));
+    }
+
+    @Test
+    @DisplayName("Delete auction rejects deleting ACTIVE auction")
+    void deleteAuctionActiveRejected() {
+        sampleAuction.setStatus(AuctionStatus.ACTIVE);
+        when(auctionRepository.findById(1L)).thenReturn(Optional.of(sampleAuction));
+
+        IllegalStateException ex = assertThrows(IllegalStateException.class, () ->
+                auctionService.deleteAuction(1L)
+        );
+        assertTrue(ex.getMessage().contains("active"));
+        verify(auctionRepository, never()).delete(any(Auction.class));
+    }
+
+    @Test
+    @DisplayName("Delete auction protects auctions with bids or payment records")
+    void deleteAuctionWithBidsProtected() {
+        sampleAuction.setStatus(AuctionStatus.CLOSED);
+        sampleAuction.setHighestBidder(42L);
+        sampleAuction.setCurrentHighestBid(BigDecimal.valueOf(600000.00));
+        when(auctionRepository.findById(1L)).thenReturn(Optional.of(sampleAuction));
+
+        IllegalStateException ex = assertThrows(IllegalStateException.class, () ->
+                auctionService.deleteAuction(1L)
+        );
+        assertTrue(ex.getMessage().contains("bids"));
+        verify(auctionRepository, never()).delete(any(Auction.class));
+    }
+
+    @Test
+    @DisplayName("Delete auction throws ResourceNotFoundException (404) for missing auction ID")
+    void deleteAuctionNotFoundThrows404() {
+        when(auctionRepository.findById(999L)).thenReturn(Optional.empty());
+
+        assertThrows(ResourceNotFoundException.class, () -> auctionService.deleteAuction(999L));
+        verify(auctionRepository, never()).delete(any(Auction.class));
     }
 }

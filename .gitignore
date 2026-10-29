@@ -14,3 +14,10 @@ node_modules/
 .idea/
 frontend/dist/
 frontend/node_modules/
+**/target/
+.metadata/
+frontend/dist/
+node_modules/
+.env
+.env.*
+!.env.example
