@@ -29,6 +29,8 @@ import {
   History,
   Lock,
   Sparkles,
+  Edit3,
+  Trash2,
 } from 'lucide-react';
 
 export const AuctionDetails = () => {
@@ -87,6 +89,14 @@ export const AuctionDetails = () => {
 
   // Determine roles and states
   const isSeller = Boolean(user && auction && Number(user.userId) === Number(auction.sellerId));
+  const isAdmin = user?.role === 'ADMIN';
+  const canManage = isSeller || isAdmin;
+  const isEligibleForDelete = Boolean(
+    auction &&
+      auction.status !== 'ACTIVE' &&
+      auction.highestBidder == null &&
+      Number(auction.currentHighestBid || 0) <= Number(auction.startingPrice || 0)
+  );
   const isHighestBidder = Boolean(
     user && auction && auction.highestBidder && Number(user.userId) === Number(auction.highestBidder)
   );
