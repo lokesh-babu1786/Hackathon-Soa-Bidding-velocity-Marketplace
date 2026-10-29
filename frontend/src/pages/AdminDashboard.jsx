@@ -12,6 +12,7 @@ import {
   Play,
   StopCircle,
   Trash2,
+  Edit3,
   ExternalLink,
   AlertCircle,
   CheckCircle,
@@ -248,15 +249,24 @@ export const AdminDashboard = () => {
                         </Link>
 
                         {a.status === 'UPCOMING' && (
-                          <button
-                            onClick={() => handleStart(a.id)}
-                            disabled={actionLoadingId === a.id}
-                            className="btn-action-start"
-                            title="Force Start"
-                          >
-                            <Play size={13} />
-                            <span>Start</span>
-                          </button>
+                          <>
+                            <Link
+                              to={`/edit-auction/${a.id}`}
+                              className="btn-table-action"
+                              title="Edit Auction"
+                            >
+                              <Edit3 size={13} />
+                            </Link>
+                            <button
+                              onClick={() => handleStart(a.id)}
+                              disabled={actionLoadingId === a.id}
+                              className="btn-action-start"
+                              title="Force Start"
+                            >
+                              <Play size={13} />
+                              <span>Start</span>
+                            </button>
+                          </>
                         )}
 
                         {a.status === 'ACTIVE' && (
