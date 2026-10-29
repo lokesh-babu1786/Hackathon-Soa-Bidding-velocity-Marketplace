@@ -184,6 +184,22 @@ export const AuctionDetails = () => {
     }
   };
 
+  // Handle Delete Auction (Seller or Admin)
+  const handleDeleteAuction = async () => {
+    if (!window.confirm(`Are you sure you want to delete auction #${id} (${auction?.itemName})? This action cannot be undone.`)) {
+      return;
+    }
+    try {
+      setActionLoading(true);
+      setError('');
+      await auctionService.deleteAuction(id);
+      navigate('/auctions', { replace: true });
+    } catch (err) {
+      setError(err.response?.data?.error || err.response?.data?.message || 'Failed to delete auction.');
+      setActionLoading(false);
+    }
+  };
+
   // Handle Winner Payment Clearance
   const handleProcessPayment = async () => {
     if (!isWonByCurrentUser) return;
@@ -317,19 +333,30 @@ export const AuctionDetails = () => {
               <h1 className="auction-title-lg">{auction.itemName}</h1>
             </div>
 
-            {/* Seller Controls */}
-            {isSeller && (
+            {/* Seller & Admin Controls */}
+            {canManage && (
               <div className="seller-control-panel">
-                <span className="seller-badge">Seller Mode</span>
+                <span className="seller-badge">{isAdmin && !isSeller ? 'Admin Mode' : 'Seller Mode'}</span>
                 {auction.status === 'UPCOMING' && (
-                  <button
-                    onClick={handleStartAuction}
-                    disabled={actionLoading}
-                    className="btn-start-auction"
-                  >
-                    <Play size={15} />
-                    <span>Start Auction</span>
-                  </button>
+                  <>
+                    <Link
+                      to={`/edit-auction/${auction.id}`}
+                      className="btn-table-action"
+                      style={{ padding: '0.45rem 0.85rem', display: 'inline-flex', alignItems: 'center', gap: '0.35rem' }}
+                      title="Edit Auction"
+                    >
+                      <Edit3 size={15} />
+                      <span>Edit</span>
+                    </Link>
+                    <button
+                      onClick={handleStartAuction}
+                      disabled={actionLoading}
+                      className="btn-start-auction"
+                    >
+                      <Play size={15} />
+                      <span>Start Auction</span>
+                    </button>
+                  </>
                 )}
                 {auction.status === 'ACTIVE' && (
                   <button
@@ -339,6 +366,18 @@ export const AuctionDetails = () => {
                   >
                     <StopCircle size={15} />
                     <span>Close Auction</span>
+                  </button>
+                )}
+                {isEligibleForDelete && (
+                  <button
+                    onClick={handleDeleteAuction}
+                    disabled={actionLoading}
+                    className="btn-table-action text-danger"
+                    style={{ borderColor: 'rgba(239, 68, 68, 0.4)', padding: '0.45rem 0.85rem' }}
+                    title="Delete Auction"
+                  >
+                    <Trash2 size={15} />
+                    <span>Delete</span>
                   </button>
                 )}
               </div>
