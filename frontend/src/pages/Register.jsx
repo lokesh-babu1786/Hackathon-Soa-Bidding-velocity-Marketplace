@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { useAuth } from '../hooks/useAuth';
+import { getDefaultRouteForRole } from '../context/AuthContext';
 import { UserPlus, User, Mail, Lock, AlertCircle, CheckCircle2, ArrowRight } from 'lucide-react';
 
 export const Register = () => {
@@ -37,10 +38,10 @@ export const Register = () => {
 
       // Auto login after registration
       try {
-        await login(username.trim(), password);
+        const loggedInUser = await login(username.trim(), password);
         setTimeout(() => {
-          navigate('/auctions');
-        }, 1000);
+          navigate(getDefaultRouteForRole(loggedInUser.role), { replace: true });
+        }, 600);
       } catch {
         navigate('/login');
       }

@@ -16,6 +16,7 @@ import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
+import org.springframework.dao.OptimisticLockingFailureException;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
 import org.springframework.security.core.authority.SimpleGrantedAuthority;
 import org.springframework.security.core.context.SecurityContextHolder;
@@ -25,6 +26,11 @@ import java.time.LocalDateTime;
 import java.util.Collections;
 import java.util.List;
 import java.util.Optional;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import java.util.concurrent.atomic.AtomicInteger;
 
 import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.ArgumentMatchers.any;
@@ -408,5 +414,242 @@ class AuctionServiceTest {
 
         assertThrows(ResourceNotFoundException.class, () -> auctionService.deleteAuction(999L));
         verify(auctionRepository, never()).delete(any(Auction.class));
+    }
+
+    @Test
+    @DisplayName("Update highest bid rejects bid before auction start time")
+    void rejectBidBeforeStartTime() {
+        sampleAuction.setStatus(AuctionStatus.ACTIVE);
+        sampleAuction.setStartTime(LocalDateTime.now().plusHours(1));
+        sampleAuction.setEndTime(LocalDateTime.now().plusHours(3));
+        when(auctionRepository.findById(1L)).thenReturn(Optional.of(sampleAuction));
+
+        IllegalStateException ex = assertThrows(IllegalStateException.class, () ->
+                auctionService.updateHighestBid(1L, BigDecimal.valueOf(550000.00), 99L)
+        );
+        assertTrue(ex.getMessage().contains("not started"));
+        verify(auctionRepository, never()).save(any(Auction.class));
+    }
+
+    @Test
+    @DisplayName("Update highest bid rejects bid after auction end time")
+    void rejectBidAfterEndTime() {
+        sampleAuction.setStatus(AuctionStatus.ACTIVE);
+        sampleAuction.setStartTime(LocalDateTime.now().minusHours(3));
+        sampleAuction.setEndTime(LocalDateTime.now().minusMinutes(1));
+        when(auctionRepository.findById(1L)).thenReturn(Optional.of(sampleAuction));
+
+        IllegalStateException ex = assertThrows(IllegalStateException.class, () ->
+                auctionService.updateHighestBid(1L, BigDecimal.valueOf(550000.00), 99L)
+        );
+        assertTrue(ex.getMessage().contains("already closed"));
+        verify(auctionRepository, never()).save(any(Auction.class));
+    }
+
+    @Test
+    @DisplayName("Start auction rejects UPCOMING auction whose endTime has already passed")
+    void startAuctionExpiredRejected() {
+        sampleAuction.setEndTime(LocalDateTime.now().minusMinutes(5));
+        when(auctionRepository.findById(1L)).thenReturn(Optional.of(sampleAuction));
+
+        IllegalStateException ex = assertThrows(IllegalStateException.class, () ->
+                auctionService.startAuction(1L)
+        );
+        assertTrue(ex.getMessage().contains("end time"));
+        verify(auctionRepository, never()).save(any(Auction.class));
+    }
+
+    @Test
+    @DisplayName("Duplicate closeAuction is idempotent and does not invoke PaymentClient twice")
+    void closeAuctionIdempotentPreventsDuplicatePayment() {
+        sampleAuction.setStatus(AuctionStatus.ACTIVE);
+        sampleAuction.setHighestBidder(99L);
+        sampleAuction.setCurrentHighestBid(BigDecimal.valueOf(550000.00));
+
+        when(auctionRepository.findById(1L)).thenReturn(Optional.of(sampleAuction));
+        when(auctionRepository.save(any(Auction.class))).thenAnswer(invocation -> invocation.getArgument(0));
+
+        AuctionResponse firstClose = auctionService.closeAuction(1L);
+        AuctionResponse secondClose = auctionService.closeAuction(1L);
+
+        assertEquals(AuctionStatus.CLOSED, firstClose.getStatus());
+        assertEquals(AuctionStatus.CLOSED, secondClose.getStatus());
+        verify(auctionRepository, times(1)).save(sampleAuction);
+        verify(paymentClient, times(1)).createPayment(any(PaymentRequest.class));
+    }
+
+    @Test
+    @DisplayName("Scheduled auto-close closes expired ACTIVE auctions without closing prematurely")
+    void scheduledCloseExpiredAuctions() {
+        Auction expiredAuction = new Auction();
+        expiredAuction.setId(11L);
+        expiredAuction.setItemName("Expired Item");
+        expiredAuction.setStartingPrice(BigDecimal.valueOf(1000.00));
+        expiredAuction.setCurrentHighestBid(BigDecimal.valueOf(2500.00));
+        expiredAuction.setHighestBidder(44L);
+        expiredAuction.setSellerId(10L);
+        expiredAuction.setStartTime(LocalDateTime.now().minusHours(2));
+        expiredAuction.setEndTime(LocalDateTime.now().minusSeconds(10));
+        expiredAuction.setStatus(AuctionStatus.ACTIVE);
+
+        when(auctionRepository.findByStatusAndEndTimeLessThanEqual(eq(AuctionStatus.ACTIVE), any(LocalDateTime.class)))
+                .thenReturn(List.of(expiredAuction));
+        when(auctionRepository.save(any(Auction.class))).thenAnswer(invocation -> invocation.getArgument(0));
+
+        auctionService.closeExpiredAuctions();
+
+        assertEquals(AuctionStatus.CLOSED, expiredAuction.getStatus());
+        verify(auctionRepository, times(1)).save(expiredAuction);
+        verify(paymentClient, times(1)).createPayment(any(PaymentRequest.class));
+    }
+
+    @Test
+    @DisplayName("Get auctions by seller rejects another bidder while allowing owner and ADMIN")
+    void getAuctionsBySellerOwnershipEnforced() {
+        when(auctionRepository.findBySellerId(10L)).thenReturn(List.of(sampleAuction));
+
+        // Owner 10L allowed
+        assertEquals(1, auctionService.getAuctionsBySeller(10L).size());
+
+        // Another user 99L rejected
+        SecurityContextHolder.getContext().setAuthentication(
+                new UsernamePasswordAuthenticationToken(99L, null, List.of(new SimpleGrantedAuthority("ROLE_BIDDER")))
+        );
+        assertThrows(SecurityException.class, () -> auctionService.getAuctionsBySeller(10L));
+
+        // ADMIN allowed
+        SecurityContextHolder.getContext().setAuthentication(
+                new UsernamePasswordAuthenticationToken(1L, null, List.of(new SimpleGrantedAuthority("ROLE_ADMIN")))
+        );
+        assertEquals(1, auctionService.getAuctionsBySeller(10L).size());
+    }
+
+    @Test
+    @DisplayName("Concurrent bidding propagates OptimisticLockingFailureException to prevent lost updates")
+    void concurrentBiddingOptimisticLocking() throws Exception {
+        sampleAuction.setStatus(AuctionStatus.ACTIVE);
+        sampleAuction.setStartTime(LocalDateTime.now().minusHours(1));
+        sampleAuction.setEndTime(LocalDateTime.now().plusHours(1));
+        sampleAuction.setVersion(1L);
+
+        when(auctionRepository.findById(1L)).thenReturn(Optional.of(sampleAuction));
+        AtomicInteger saveCalls = new AtomicInteger(0);
+        when(auctionRepository.save(any(Auction.class))).thenAnswer(invocation -> {
+            if (saveCalls.incrementAndGet() == 1) {
+                return invocation.getArgument(0);
+            }
+            throw new OptimisticLockingFailureException("Row was updated by another transaction");
+        });
+
+        ExecutorService pool = Executors.newFixedThreadPool(2);
+        CountDownLatch ready = new CountDownLatch(2);
+        CountDownLatch start = new CountDownLatch(1);
+
+        Future<Boolean> t1 = pool.submit(() -> {
+            ready.countDown();
+            start.await();
+            try {
+                auctionService.updateHighestBid(1L, BigDecimal.valueOf(550000.00), 21L);
+                return true;
+            } catch (OptimisticLockingFailureException e) {
+                return false;
+            }
+        });
+        Future<Boolean> t2 = pool.submit(() -> {
+            ready.countDown();
+            start.await();
+            try {
+                auctionService.updateHighestBid(1L, BigDecimal.valueOf(560000.00), 22L);
+                return true;
+            } catch (OptimisticLockingFailureException e) {
+                return false;
+            }
+        });
+
+        ready.await();
+        start.countDown();
+
+        boolean r1 = t1.get();
+        boolean r2 = t2.get();
+        pool.shutdown();
+
+        assertTrue(r1 ^ r2, "Exactly one concurrent bid should win while the losing thread sees optimistic lock conflict");
+    }
+
+    @Test
+    @DisplayName("Scheduled auto-start activates due UPCOMING auctions and skips CLOSED or non-due auctions")
+    void scheduledActivateAuctions() {
+        Auction dueUpcoming = new Auction();
+        dueUpcoming.setId(21L);
+        dueUpcoming.setStatus(AuctionStatus.UPCOMING);
+        dueUpcoming.setStartTime(LocalDateTime.now().minusMinutes(1));
+        dueUpcoming.setEndTime(LocalDateTime.now().plusHours(1));
+
+        Auction alreadyActive = new Auction();
+        alreadyActive.setId(22L);
+        alreadyActive.setStatus(AuctionStatus.ACTIVE);
+        alreadyActive.setStartTime(LocalDateTime.now().minusMinutes(5));
+        alreadyActive.setEndTime(LocalDateTime.now().plusHours(1));
+
+        Auction closedAuction = new Auction();
+        closedAuction.setId(23L);
+        closedAuction.setStatus(AuctionStatus.CLOSED);
+        closedAuction.setStartTime(LocalDateTime.now().minusMinutes(10));
+        closedAuction.setEndTime(LocalDateTime.now().plusHours(1));
+
+        when(auctionRepository.findByStatusAndStartTimeLessThanEqualAndEndTimeGreaterThan(
+                eq(AuctionStatus.UPCOMING), any(LocalDateTime.class), any(LocalDateTime.class)))
+                .thenReturn(List.of(dueUpcoming, alreadyActive, closedAuction));
+        when(auctionRepository.save(any(Auction.class))).thenAnswer(invocation -> invocation.getArgument(0));
+
+        auctionService.activateScheduledAuctions();
+
+        assertEquals(AuctionStatus.ACTIVE, dueUpcoming.getStatus());
+        assertEquals(AuctionStatus.CLOSED, closedAuction.getStatus());
+        verify(auctionRepository, times(1)).save(dueUpcoming);
+        verify(auctionRepository, never()).save(alreadyActive);
+        verify(auctionRepository, never()).save(closedAuction);
+    }
+
+    @Test
+    @DisplayName("Minimum ₹1,000 bid increment: +999.99 is rejected while +1000.00 is accepted")
+    void minimumBidIncrementBoundaries() {
+        sampleAuction.setStatus(AuctionStatus.ACTIVE);
+        sampleAuction.setCurrentHighestBid(new BigDecimal("500000.00"));
+        sampleAuction.setStartTime(LocalDateTime.now().minusHours(1));
+        sampleAuction.setEndTime(LocalDateTime.now().plusHours(1));
+        when(auctionRepository.findById(1L)).thenReturn(Optional.of(sampleAuction));
+        when(auctionRepository.save(any(Auction.class))).thenAnswer(invocation -> invocation.getArgument(0));
+
+        IllegalArgumentException belowMin = assertThrows(IllegalArgumentException.class, () ->
+                auctionService.updateHighestBid(1L, new BigDecimal("500999.99"), 99L)
+        );
+        assertTrue(belowMin.getMessage().contains("1,000"));
+
+        AuctionResponse atBoundary = auctionService.updateHighestBid(1L, new BigDecimal("501000.00"), 99L);
+        assertEquals(new BigDecimal("501000.00"), atBoundary.getCurrentHighestBid());
+        assertEquals(99L, atBoundary.getHighestBidder());
+    }
+
+    @Test
+    @DisplayName("Saga revertHighestBid restores prior bid only if not superseded by newer bid")
+    void revertHighestBidSagaBehavior() {
+        sampleAuction.setStatus(AuctionStatus.ACTIVE);
+        sampleAuction.setStartingPrice(new BigDecimal("500000.00"));
+        sampleAuction.setCurrentHighestBid(new BigDecimal("550000.00"));
+        sampleAuction.setHighestBidder(42L);
+        when(auctionRepository.findById(1L)).thenReturn(Optional.of(sampleAuction));
+        when(auctionRepository.save(any(Auction.class))).thenAnswer(invocation -> invocation.getArgument(0));
+
+        AuctionResponse reverted = auctionService.revertHighestBid(
+                1L, new BigDecimal("550000.00"), 42L, new BigDecimal("520000.00"), 21L);
+        assertEquals(new BigDecimal("520000.00"), reverted.getCurrentHighestBid());
+        assertEquals(21L, reverted.getHighestBidder());
+
+        // Attempting to revert an older superseded bid must NOT overwrite current highest bid
+        AuctionResponse skipped = auctionService.revertHighestBid(
+                1L, new BigDecimal("510000.00"), 11L, new BigDecimal("500000.00"), null);
+        assertEquals(new BigDecimal("520000.00"), skipped.getCurrentHighestBid());
+        assertEquals(21L, skipped.getHighestBidder());
     }
 }

@@ -15,6 +15,8 @@ public class AuctionResponse {
 
     private String description;
 
+    private String imageUrl;
+
     private BigDecimal startingPrice;
 
     private BigDecimal currentHighestBid;
@@ -54,6 +56,14 @@ public class AuctionResponse {
 
     public void setDescription(String description) {
         this.description = description;
+    }
+
+    public String getImageUrl() {
+        return imageUrl;
+    }
+
+    public void setImageUrl(String imageUrl) {
+        this.imageUrl = imageUrl;
     }
 
 

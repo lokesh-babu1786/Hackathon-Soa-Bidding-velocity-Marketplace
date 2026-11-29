@@ -12,11 +12,13 @@ import org.springframework.stereotype.Component;
 import org.springframework.web.filter.OncePerRequestFilter;
 
 import java.io.IOException;
-import java.util.Collections;
+import java.util.ArrayList;
 import java.util.List;
 
 @Component
 public class JwtAuthenticationFilter extends OncePerRequestFilter {
+
+    public static final String INTERNAL_SERVICE_HEADER = "X-Internal-Service-Token";
 
     private final JwtService jwtService;
 
@@ -32,17 +34,16 @@ public class JwtAuthenticationFilter extends OncePerRequestFilter {
             throws ServletException, IOException {
 
         String authorizationHeader = request.getHeader("Authorization");
+        String internalServiceToken = request.getHeader(INTERNAL_SERVICE_HEADER);
 
-        String token = null;
-        String username = null;
         Long userId = null;
+        String username = null;
         String role = null;
 
         if (authorizationHeader != null && authorizationHeader.startsWith("Bearer ")) {
-            token = authorizationHeader.substring(7);
-
+            String token = authorizationHeader.substring(7).trim();
             try {
-                if (jwtService.isTokenValid(token)) {
+                if (!token.isEmpty() && jwtService.isTokenValid(token)) {
                     username = jwtService.extractUsername(token);
                     userId = jwtService.extractUserId(token);
                     role = jwtService.extractRole(token);
@@ -54,24 +55,33 @@ public class JwtAuthenticationFilter extends OncePerRequestFilter {
             }
         }
 
-        // Fallback or override from verified Gateway headers if token was validated by Gateway
-        if (userId == null && request.getHeader("X-User-Id") != null) {
+        boolean validInternalService = false;
+        String internalServiceName = null;
+        if (internalServiceToken != null && !internalServiceToken.isBlank()) {
             try {
-                userId = Long.parseLong(request.getHeader("X-User-Id"));
-                role = request.getHeader("X-User-Role");
-                username = request.getHeader("X-Username");
+                if (jwtService.isInternalServiceTokenValid(internalServiceToken.trim())) {
+                    validInternalService = true;
+                    internalServiceName = jwtService.extractUsername(internalServiceToken.trim());
+                }
             } catch (Exception ignored) {
+                validInternalService = false;
             }
         }
 
-        if (userId != null && SecurityContextHolder.getContext().getAuthentication() == null) {
-            List<SimpleGrantedAuthority> authorities = role != null
-                    ? List.of(new SimpleGrantedAuthority("ROLE_" + role))
-                    : Collections.emptyList();
+        // Never trust raw X-User-Id or X-User-Role headers; authenticate only from verified JWTs
+        if ((userId != null || validInternalService) && SecurityContextHolder.getContext().getAuthentication() == null) {
+            List<SimpleGrantedAuthority> authorities = new ArrayList<>();
+            if (role != null && !role.isBlank()) {
+                authorities.add(new SimpleGrantedAuthority("ROLE_" + role));
+            }
+            if (validInternalService) {
+                authorities.add(new SimpleGrantedAuthority("ROLE_INTERNAL_SERVICE"));
+            }
 
+            Object principal = userId != null ? userId : (username != null ? username : internalServiceName);
             UsernamePasswordAuthenticationToken authentication =
                     new UsernamePasswordAuthenticationToken(
-                            userId,
+                            principal,
                             null,
                             authorities
                     );

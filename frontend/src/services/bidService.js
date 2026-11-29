@@ -24,4 +24,9 @@ export const bidService = {
     const response = await api.get(`/api/bids/bidder/${bidderId}`);
     return response.data;
   },
+
+  async getAllBidsForAdmin() {
+    const response = await api.get('/api/bids/admin/all');
+    return response.data;
+  },
 };

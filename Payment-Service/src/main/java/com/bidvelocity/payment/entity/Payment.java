@@ -5,7 +5,17 @@ import java.math.BigDecimal;
 import java.time.LocalDateTime;
 
 @Entity
-@Table(name = "payments")
+@Table(
+        name = "payments",
+        uniqueConstraints = {
+                @UniqueConstraint(name = "uk_payments_txn_ref", columnNames = "transaction_reference")
+        },
+        indexes = {
+                @Index(name = "idx_payments_auction_id", columnList = "auction_id"),
+                @Index(name = "idx_payments_winner_id", columnList = "winner_id"),
+                @Index(name = "idx_payments_status", columnList = "payment_status")
+        }
+)
 public class Payment {
 
     @Id
@@ -29,6 +39,10 @@ public class Payment {
 
     @Column(nullable = false, unique = true, length = 100)
     private String transactionReference;
+
+    @Version
+    @Column(nullable = false, columnDefinition = "bigint default 0")
+    private Long version = 0L;
 
     public Payment() {
     }
@@ -87,5 +101,13 @@ public class Payment {
 
     public void setTransactionReference(String transactionReference) {
         this.transactionReference = transactionReference;
+    }
+
+    public Long getVersion() {
+        return version;
+    }
+
+    public void setVersion(Long version) {
+        this.version = version;
     }
 }

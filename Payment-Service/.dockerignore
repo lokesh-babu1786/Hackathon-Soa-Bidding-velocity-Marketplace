@@ -1,0 +1,9 @@
+target/
+.mvn/*.jar
+.idea/
+.settings/
+.classpath
+.project
+*.log
+.env
+.env.*

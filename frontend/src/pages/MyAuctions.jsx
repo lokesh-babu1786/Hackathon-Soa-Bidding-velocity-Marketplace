@@ -1,6 +1,7 @@
 import React, { useState, useCallback } from 'react';
 import { Link } from 'react-router-dom';
 import { auctionService } from '../services/auctionService';
+import { bidService } from '../services/bidService';
 import { useAuth } from '../hooks/useAuth';
 import { usePeriodicRefresh } from '../hooks/usePeriodicRefresh';
 import { StatusBadge } from '../components/StatusBadge';
@@ -11,6 +12,7 @@ import { Shield, PlusCircle, Play, StopCircle, ExternalLink, AlertCircle, CheckC
 export const MyAuctions = () => {
   const { user } = useAuth();
   const [auctions, setAuctions] = useState([]);
+  const [bidCounts, setBidCounts] = useState({});
   const [loading, setLoading] = useState(true);
   const [actionLoadingId, setActionLoadingId] = useState(null);
   const [error, setError] = useState('');
@@ -28,7 +30,20 @@ export const MyAuctions = () => {
           (a) => Number(a.sellerId) === Number(user.userId)
         );
       }
-      setAuctions(mine || []);
+      const list = mine || [];
+      setAuctions(list);
+
+      const countsEntries = await Promise.all(
+        list.map(async (a) => {
+          try {
+            const auctionBids = await bidService.getAuctionBids(a.id);
+            return [a.id, (auctionBids || []).length];
+          } catch {
+            return [a.id, 0];
+          }
+        })
+      );
+      setBidCounts(Object.fromEntries(countsEntries));
       setError('');
     } catch (err) {
       console.error('Failed to load my auctions:', err);
@@ -36,6 +51,14 @@ export const MyAuctions = () => {
     } finally {
       setLoading(false);
     }
+  }, [user?.userId]);
+
+  React.useEffect(() => {
+    setAuctions([]);
+    setBidCounts({});
+    setError('');
+    setMsg('');
+    setLoading(Boolean(user?.userId));
   }, [user?.userId]);
 
   usePeriodicRefresh(fetchMyAuctions, 4000, Boolean(user?.userId));
@@ -145,6 +168,7 @@ export const MyAuctions = () => {
                   <th>Status</th>
                   <th>Starting Price</th>
                   <th>Current Bid</th>
+                  <th>Total Bids</th>
                   <th>Ends At</th>
                   <th>Actions</th>
                 </tr>
@@ -164,6 +188,9 @@ export const MyAuctions = () => {
                       <td>{formatCurrency(a.startingPrice)}</td>
                       <td className="text-primary-gradient font-semibold">
                         {formatCurrency(a.currentHighestBid || a.startingPrice)}
+                      </td>
+                      <td>
+                        <span className="code-text">{bidCounts[a.id] ?? 0}</span>
                       </td>
                       <td>{formatDateTime(a.endTime)}</td>
                       <td>

@@ -15,12 +15,13 @@ public class AuctionRequest {
 
     private String description;
 
+    private String imageUrl;
+
     @NotNull(message = "Starting price is required")
     @DecimalMin(value = "0.0", inclusive = false,
             message = "Starting price must be greater than 0")
     private BigDecimal startingPrice;
 
-    @NotNull(message = "Seller ID is required")
     private Long sellerId;
 
     @NotNull(message = "Start time is required")
@@ -45,6 +46,14 @@ public class AuctionRequest {
 
     public void setDescription(String description) {
         this.description = description;
+    }
+
+    public String getImageUrl() {
+        return imageUrl;
+    }
+
+    public void setImageUrl(String imageUrl) {
+        this.imageUrl = imageUrl;
     }
 
 

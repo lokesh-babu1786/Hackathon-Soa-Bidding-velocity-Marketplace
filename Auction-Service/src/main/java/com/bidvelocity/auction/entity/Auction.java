@@ -6,7 +6,15 @@ import java.math.BigDecimal;
 import java.time.LocalDateTime;
 
 @Entity
-@Table(name = "auctions")
+@Table(
+        name = "auctions",
+        indexes = {
+                @Index(name = "idx_auctions_seller_id", columnList = "seller_id"),
+                @Index(name = "idx_auctions_status", columnList = "status"),
+                @Index(name = "idx_auctions_end_time", columnList = "end_time"),
+                @Index(name = "idx_auctions_status_end_time", columnList = "status, end_time")
+        }
+)
 public class Auction {
 
     @Id
@@ -18,6 +26,9 @@ public class Auction {
 
     @Column(nullable = false, length = 2000)
     private String description;
+
+    @Column(length = 1000)
+    private String imageUrl;
 
     @Column(nullable = false, precision = 15, scale = 2)
     private BigDecimal startingPrice;
@@ -68,6 +79,14 @@ public class Auction {
 
     public void setDescription(String description) {
         this.description = description;
+    }
+
+    public String getImageUrl() {
+        return imageUrl;
+    }
+
+    public void setImageUrl(String imageUrl) {
+        this.imageUrl = imageUrl;
     }
 
     public BigDecimal getStartingPrice() {

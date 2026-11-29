@@ -1,5 +1,7 @@
 package com.bidvelocity.payment.client;
 
+import com.bidvelocity.payment.security.JwtAuthenticationFilter;
+import com.bidvelocity.payment.security.JwtService;
 import feign.RequestInterceptor;
 import feign.RequestTemplate;
 import jakarta.servlet.http.HttpServletRequest;
@@ -10,6 +12,12 @@ import org.springframework.web.context.request.ServletRequestAttributes;
 
 @Configuration
 public class FeignConfig {
+
+    private final JwtService jwtService;
+
+    public FeignConfig(JwtService jwtService) {
+        this.jwtService = jwtService;
+    }
 
     @Bean
     public RequestInterceptor requestInterceptor() {
@@ -24,11 +32,11 @@ public class FeignConfig {
                     if (authHeader != null && !authHeader.isEmpty()) {
                         template.header("Authorization", authHeader);
                     }
-                    String userId = request.getHeader("X-User-Id");
-                    if (userId != null && !userId.isEmpty()) {
-                        template.header("X-User-Id", userId);
-                    }
                 }
+                template.header(
+                        JwtAuthenticationFilter.INTERNAL_SERVICE_HEADER,
+                        jwtService.generateInternalServiceToken("PAYMENT-SERVICE")
+                );
             }
         };
     }

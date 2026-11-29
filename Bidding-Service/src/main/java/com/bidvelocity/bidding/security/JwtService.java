@@ -13,6 +13,8 @@ import java.util.Date;
 @Service
 public class JwtService {
 
+    public static final String INTERNAL_SERVICE_CLAIM_TYPE = "INTERNAL_SERVICE";
+
     @Value("${jwt.secret}")
     private String secret;
 
@@ -35,10 +37,20 @@ public class JwtService {
     public boolean isTokenValid(String token) {
         try {
             Claims claims = extractAllClaims(token);
-            return claims.getExpiration() == null || claims.getExpiration().after(new Date());
+            return claims.getExpiration() != null && claims.getExpiration().after(new Date());
         } catch (Exception e) {
             return false;
         }
+    }
+
+    public String generateInternalServiceToken(String serviceName) {
+        return Jwts.builder()
+                .subject(serviceName)
+                .claim("type", INTERNAL_SERVICE_CLAIM_TYPE)
+                .issuedAt(new Date())
+                .expiration(new Date(System.currentTimeMillis() + 60_000L))
+                .signWith(getSigningKey())
+                .compact();
     }
 
     private Claims extractAllClaims(String token) {

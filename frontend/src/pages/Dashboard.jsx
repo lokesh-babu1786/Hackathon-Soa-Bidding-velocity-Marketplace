@@ -69,7 +69,13 @@ export const Dashboard = () => {
     }
   }, [user?.userId]);
 
-  usePeriodicRefresh(fetchDashboardData, 4000, true);
+  React.useEffect(() => {
+    setStats({ activeAuctions: 0, myBids: 0, myAuctions: 0, myPayments: 0 });
+    setRecentAuctions([]);
+    setLoading(true);
+  }, [user?.userId]);
+
+  usePeriodicRefresh(fetchDashboardData, 4000, Boolean(user?.userId));
 
   if (loading && recentAuctions.length === 0) {
     return <LoadingSpinner message="Calculating clearance metrics..." size="large" />;

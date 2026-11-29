@@ -40,9 +40,14 @@ public class SecurityConfig {
                 .authorizeHttpRequests(auth -> auth
                         .requestMatchers(
                                 "/actuator/**",
+                                "/v3/api-docs/**",
+                                "/swagger-ui/**",
+                                "/swagger-ui.html",
                                 "/error"
                         ).permitAll()
-                        .requestMatchers(HttpMethod.GET, "/auctions", "/auctions/**").permitAll()
+                        .requestMatchers(HttpMethod.GET, "/auctions/seller/**").authenticated()
+                        .requestMatchers(HttpMethod.GET, "/auctions", "/auctions/instance-info", "/auctions/*", "/auctions/*/status").permitAll()
+                        .requestMatchers(HttpMethod.PUT, "/auctions/*/highest-bid", "/auctions/*/revert-highest-bid").hasRole("INTERNAL_SERVICE")
                         .anyRequest().authenticated()
                 )
                 .addFilterBefore(

@@ -1,6 +1,7 @@
 import React from 'react';
 import { Link } from 'react-router-dom';
 import { StatusBadge } from './StatusBadge';
+import { AuctionImage } from './AuctionImage';
 import { formatCurrency, getTimeRemaining } from '../utils/formatters';
 import { Clock, TrendingUp, Tag, ArrowRight } from 'lucide-react';
 
@@ -20,6 +21,7 @@ export const AuctionCard = ({ auction }) => {
       </div>
 
       <div className="auction-card-body">
+        <AuctionImage itemName={auction.itemName} imageUrl={auction.imageUrl} height={150} />
         <h3 className="auction-card-title">{auction.itemName}</h3>
         <p className="auction-card-desc">{auction.description}</p>
 

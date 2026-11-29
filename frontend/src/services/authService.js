@@ -16,6 +16,11 @@ export const authService = {
     return response.data;
   },
 
+  async getAdminUsers() {
+    const response = await api.get('/auth/admin/users');
+    return response.data;
+  },
+
   async checkHealth() {
     const response = await api.get('/auth/health');
     return response.data;

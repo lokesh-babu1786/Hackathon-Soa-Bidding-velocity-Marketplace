@@ -1,6 +1,9 @@
 package com.bidvelocity.payment.exception;
 
 import feign.FeignException;
+import jakarta.persistence.OptimisticLockException;
+import org.springframework.dao.DataIntegrityViolationException;
+import org.springframework.dao.OptimisticLockingFailureException;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.MethodArgumentNotValidException;
@@ -17,6 +20,20 @@ public class GlobalExceptionHandler {
     public ResponseEntity<Map<String, String>> handleDuplicatePaymentException(DuplicatePaymentException exception) {
         Map<String, String> response = new LinkedHashMap<>();
         response.put("error", exception.getMessage());
+        return ResponseEntity.status(HttpStatus.CONFLICT).body(response);
+    }
+
+    @ExceptionHandler(DataIntegrityViolationException.class)
+    public ResponseEntity<Map<String, String>> handleDataIntegrityViolation(DataIntegrityViolationException exception) {
+        Map<String, String> response = new LinkedHashMap<>();
+        response.put("error", "Duplicate active payment or database constraint violation for this auction.");
+        return ResponseEntity.status(HttpStatus.CONFLICT).body(response);
+    }
+
+    @ExceptionHandler({OptimisticLockingFailureException.class, OptimisticLockException.class})
+    public ResponseEntity<Map<String, String>> handleOptimisticLock(Exception exception) {
+        Map<String, String> response = new LinkedHashMap<>();
+        response.put("error", "Payment record was updated concurrently. Please refresh and retry.");
         return ResponseEntity.status(HttpStatus.CONFLICT).body(response);
     }
 

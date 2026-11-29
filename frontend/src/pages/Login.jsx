@@ -1,7 +1,8 @@
 import React, { useState } from 'react';
 import { Link, useNavigate, useLocation } from 'react-router-dom';
 import { useAuth } from '../hooks/useAuth';
-import { LogIn, Lock, User, AlertCircle, ArrowRight, Sparkles } from 'lucide-react';
+import { getDefaultRouteForRole } from '../context/AuthContext';
+import { Lock, User, AlertCircle, ArrowRight } from 'lucide-react';
 
 export const Login = () => {
   const [username, setUsername] = useState('');
@@ -9,11 +10,23 @@ export const Login = () => {
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(false);
 
-  const { login } = useAuth();
+  const { login, sessionExpired } = useAuth();
   const navigate = useNavigate();
   const location = useLocation();
 
-  const from = location.state?.from?.pathname || '/auctions';
+  const canRedirectToSavedFrom = (pathname, role) => {
+    if (!pathname || pathname === '/' || pathname === '/login' || pathname === '/register') {
+      return false;
+    }
+    const upperRole = (role || '').toUpperCase();
+    if (pathname.startsWith('/admin')) {
+      return upperRole === 'ADMIN';
+    }
+    if (pathname.startsWith('/my-bids') || pathname.startsWith('/payments') || pathname.startsWith('/dashboard')) {
+      return upperRole !== 'SELLER';
+    }
+    return true;
+  };
 
   const handleSubmit = async (e) => {
     e.preventDefault();
@@ -25,8 +38,12 @@ export const Login = () => {
 
     try {
       setLoading(true);
-      await login(username.trim(), password);
-      navigate(from, { replace: true });
+      const loggedInUser = await login(username.trim(), password);
+      const savedFrom = location.state?.from?.pathname;
+      const target = canRedirectToSavedFrom(savedFrom, loggedInUser.role)
+        ? savedFrom
+        : getDefaultRouteForRole(loggedInUser.role);
+      navigate(target, { replace: true });
     } catch (err) {
       const msg =
         err.response?.data?.error ||
@@ -51,10 +68,10 @@ export const Login = () => {
           </p>
         </div>
 
-        {error && (
+        {(error || sessionExpired) && (
           <div className="alert-error">
             <AlertCircle size={18} />
-            <span>{error}</span>
+            <span>{error || 'Your session has expired. Please sign in again.'}</span>
           </div>
         )}
 

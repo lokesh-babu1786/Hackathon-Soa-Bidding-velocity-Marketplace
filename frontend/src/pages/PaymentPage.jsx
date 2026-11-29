@@ -5,7 +5,7 @@ import { useAuth } from '../hooks/useAuth';
 import { usePeriodicRefresh } from '../hooks/usePeriodicRefresh';
 import { LoadingSpinner } from '../components/LoadingSpinner';
 import { formatCurrency, formatDateTime } from '../utils/formatters';
-import { CreditCard, CheckCircle2, Clock, AlertCircle, ExternalLink, ShieldCheck } from 'lucide-react';
+import { CreditCard, CheckCircle2, Clock, AlertCircle, ShieldCheck, XCircle, RefreshCw } from 'lucide-react';
 
 export const PaymentPage = () => {
   const { user } = useAuth();
@@ -29,18 +29,49 @@ export const PaymentPage = () => {
     }
   }, [user?.userId]);
 
+  React.useEffect(() => {
+    setPayments([]);
+    setError('');
+    setSuccessMsg('');
+    setLoading(Boolean(user?.userId));
+  }, [user?.userId]);
+
   usePeriodicRefresh(fetchPayments, 4000, Boolean(user?.userId));
 
-  const handleProcess = async (paymentId) => {
+  const handleProcess = async (paymentId, outcome = 'SUCCESS') => {
     try {
       setProcessingId(paymentId);
       setError('');
       setSuccessMsg('');
-      const res = await paymentService.processPayment(paymentId);
-      setSuccessMsg(`Payment #${paymentId} successfully cleared! Status: ${res.paymentStatus}`);
+      const res = await paymentService.processPayment(paymentId, outcome);
+      if (res.paymentStatus === 'SUCCESS') {
+        setSuccessMsg(`Payment #${paymentId} successfully cleared! Status: ${res.paymentStatus}`);
+      } else {
+        setError(`Payment #${paymentId} marked as ${res.paymentStatus}. You may retry clearance.`);
+      }
       await fetchPayments();
     } catch (err) {
       setError(err.response?.data?.error || `Failed to process payment #${paymentId}`);
+    } finally {
+      setProcessingId(null);
+    }
+  };
+
+  const handleRetryFailedPayment = async (failedPayment) => {
+    try {
+      setProcessingId(failedPayment.id);
+      setError('');
+      setSuccessMsg('');
+      const newPayment = await paymentService.createPayment({
+        auctionId: failedPayment.auctionId,
+        winnerId: failedPayment.winnerId,
+        amount: failedPayment.amount,
+      });
+      const res = await paymentService.processPayment(newPayment.id, 'SUCCESS');
+      setSuccessMsg(`Retry payment #${res.id} cleared! Status: ${res.paymentStatus}`);
+      await fetchPayments();
+    } catch (err) {
+      setError(err.response?.data?.error || `Failed to retry payment for auction #${failedPayment.auctionId}`);
     } finally {
       setProcessingId(null);
     }
@@ -106,13 +137,21 @@ export const PaymentPage = () => {
               </thead>
               <tbody>
                 {payments.map((p) => {
-                  const isSuccess = p.paymentStatus === 'SUCCESS';
+                  const status = (p.paymentStatus || '').toUpperCase();
+                  const isSuccess = status === 'SUCCESS';
+                  const isFailed = status === 'FAILED' || status === 'CANCELLED';
+                  const hasActivePaymentForAuction = payments.some(
+                    (other) =>
+                      other.auctionId === p.auctionId &&
+                      (other.paymentStatus === 'SUCCESS' || other.paymentStatus === 'PENDING')
+                  );
+
                   return (
                     <tr key={p.id}>
                       <td className="code-text">#{p.id}</td>
                       <td>
                         <div className="txn-ref-wrapper">
-                          <ShieldCheck size={14} color="#10b981" />
+                          <ShieldCheck size={14} color={isSuccess ? '#10b981' : isFailed ? '#f43f5e' : '#f59e0b'} />
                           <span className="code-text">{p.transactionReference}</span>
                         </div>
                       </td>
@@ -131,13 +170,18 @@ export const PaymentPage = () => {
                       <td>
                         <span
                           className={`status-pill ${
-                            isSuccess ? 'pill-success' : 'pill-pending'
+                            isSuccess ? 'pill-success' : isFailed ? 'pill-outbid' : 'pill-pending'
                           }`}
                         >
                           {isSuccess ? (
                             <>
                               <CheckCircle2 size={12} />
                               <span>CLEARED (SUCCESS)</span>
+                            </>
+                          ) : isFailed ? (
+                            <>
+                              <XCircle size={12} />
+                              <span>{status}</span>
                             </>
                           ) : (
                             <>
@@ -148,16 +192,39 @@ export const PaymentPage = () => {
                         </span>
                       </td>
                       <td>
-                        {!isSuccess ? (
-                          <button
-                            onClick={() => handleProcess(p.id)}
-                            disabled={processingId === p.id}
-                            className="btn-pay-clearance btn-table-compact"
-                          >
-                            {processingId === p.id ? 'Processing...' : 'Process Payment'}
-                          </button>
-                        ) : (
+                        {isSuccess ? (
                           <span className="text-muted-sm">Settled</span>
+                        ) : isFailed ? (
+                          hasActivePaymentForAuction ? (
+                            <span className="text-muted-sm">Superseded</span>
+                          ) : (
+                            <button
+                              onClick={() => handleRetryFailedPayment(p)}
+                              disabled={processingId === p.id}
+                              className="btn-pay-clearance btn-table-compact"
+                            >
+                              <RefreshCw size={12} />
+                              <span>{processingId === p.id ? 'Retrying...' : 'Retry Payment'}</span>
+                            </button>
+                          )
+                        ) : (
+                          <div style={{ display: 'flex', gap: '0.5rem', flexWrap: 'wrap' }}>
+                            <button
+                              onClick={() => handleProcess(p.id, 'SUCCESS')}
+                              disabled={processingId === p.id}
+                              className="btn-pay-clearance btn-table-compact"
+                            >
+                              {processingId === p.id ? 'Processing...' : 'Process Payment'}
+                            </button>
+                            <button
+                              onClick={() => handleProcess(p.id, 'FAILED')}
+                              disabled={processingId === p.id}
+                              className="btn-table-action text-danger"
+                              title="Simulate Payment Failure"
+                            >
+                              Fail
+                            </button>
+                          </div>
                         )}
                       </td>
                     </tr>

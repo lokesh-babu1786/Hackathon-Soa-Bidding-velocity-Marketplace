@@ -10,8 +10,10 @@ export const paymentService = {
     return response.data;
   },
 
-  async processPayment(paymentId) {
-    const response = await api.put(`/api/payments/${paymentId}/process`);
+  async processPayment(paymentId, outcome = 'SUCCESS') {
+    const response = await api.put(`/api/payments/${paymentId}/process`, null, {
+      params: outcome ? { outcome } : undefined,
+    });
     return response.data;
   },
 
@@ -27,6 +29,11 @@ export const paymentService = {
 
   async getPaymentsByAuction(auctionId) {
     const response = await api.get(`/api/payments/auction/${auctionId}`);
+    return response.data;
+  },
+
+  async getAllPaymentsForAdmin() {
+    const response = await api.get('/api/payments/admin/all');
     return response.data;
   },
 };

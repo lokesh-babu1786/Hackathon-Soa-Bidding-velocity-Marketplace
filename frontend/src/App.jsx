@@ -1,6 +1,7 @@
 import React from 'react';
-import { BrowserRouter as Router, Routes, Route, Navigate } from 'react-router-dom';
-import { AuthProvider } from './context/AuthContext';
+import { BrowserRouter as Router, Routes, Route, Navigate, Link, useLocation } from 'react-router-dom';
+import { AuthProvider, getDefaultRouteForRole } from './context/AuthContext';
+import { hasRequiredRole } from './utils/authSession';
 import { useAuth } from './hooks/useAuth';
 import { Navbar } from './components/Navbar';
 import { Login } from './pages/Login';
@@ -14,13 +15,37 @@ import { MyBids } from './pages/MyBids';
 import { MyAuctions } from './pages/MyAuctions';
 import { PaymentPage } from './pages/PaymentPage';
 import { AdminDashboard } from './pages/AdminDashboard';
+import { ShieldAlert, ArrowLeft } from 'lucide-react';
 
-const ProtectedRoute = ({ children }) => {
-  const { isAuthenticated, loading } = useAuth();
+export const UnauthorizedAccess = ({ userRole }) => (
+  <div className="page-container">
+    <div className="error-card">
+      <ShieldAlert size={40} color="#f43f5e" />
+      <h2>403 — Access Denied</h2>
+      <p>
+        Your current role (<strong>{userRole || 'GUEST'}</strong>) does not have permission to view this page.
+      </p>
+      <Link to={getDefaultRouteForRole(userRole)} className="btn-secondary">
+        <ArrowLeft size={16} /> Return to Your Dashboard
+      </Link>
+    </div>
+  </div>
+);
+
+export const ProtectedRoute = ({ children, allowedRoles }) => {
+  const { user, isAuthenticated, loading } = useAuth();
+  const location = useLocation();
+
   if (loading) return null;
+
   if (!isAuthenticated) {
-    return <Navigate to="/login" replace />;
+    return <Navigate to="/login" state={{ from: location }} replace />;
   }
+
+  if (!hasRequiredRole(user?.role, allowedRoles)) {
+    return <UnauthorizedAccess userRole={user?.role} />;
+  }
+
   return children;
 };
 
@@ -39,11 +64,11 @@ export function App() {
               <Route path="/login" element={<Login />} />
               <Route path="/register" element={<Register />} />
 
-              {/* Protected Routes */}
+              {/* Protected Routes with Role Enforcement */}
               <Route
                 path="/dashboard"
                 element={
-                  <ProtectedRoute>
+                  <ProtectedRoute allowedRoles={['BIDDER', 'ADMIN']}>
                     <Dashboard />
                   </ProtectedRoute>
                 }
@@ -51,7 +76,7 @@ export function App() {
               <Route
                 path="/create-auction"
                 element={
-                  <ProtectedRoute>
+                  <ProtectedRoute allowedRoles={['SELLER', 'BIDDER', 'ADMIN']}>
                     <CreateAuction />
                   </ProtectedRoute>
                 }
@@ -59,7 +84,7 @@ export function App() {
               <Route
                 path="/edit-auction/:id"
                 element={
-                  <ProtectedRoute>
+                  <ProtectedRoute allowedRoles={['SELLER', 'BIDDER', 'ADMIN']}>
                     <EditAuction />
                   </ProtectedRoute>
                 }
@@ -67,7 +92,7 @@ export function App() {
               <Route
                 path="/my-bids"
                 element={
-                  <ProtectedRoute>
+                  <ProtectedRoute allowedRoles={['BIDDER', 'ADMIN']}>
                     <MyBids />
                   </ProtectedRoute>
                 }
@@ -75,7 +100,7 @@ export function App() {
               <Route
                 path="/my-auctions"
                 element={
-                  <ProtectedRoute>
+                  <ProtectedRoute allowedRoles={['SELLER', 'BIDDER', 'ADMIN']}>
                     <MyAuctions />
                   </ProtectedRoute>
                 }
@@ -83,7 +108,7 @@ export function App() {
               <Route
                 path="/payments"
                 element={
-                  <ProtectedRoute>
+                  <ProtectedRoute allowedRoles={['BIDDER', 'ADMIN']}>
                     <PaymentPage />
                   </ProtectedRoute>
                 }
@@ -91,7 +116,7 @@ export function App() {
               <Route
                 path="/admin"
                 element={
-                  <ProtectedRoute>
+                  <ProtectedRoute allowedRoles={['ADMIN']}>
                     <AdminDashboard />
                   </ProtectedRoute>
                 }

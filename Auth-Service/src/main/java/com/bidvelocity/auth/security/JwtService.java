@@ -74,9 +74,8 @@ public class JwtService {
 
             Claims claims = getClaims(token);
 
-            return claims
-                    .getExpiration()
-                    .after(new Date());
+            return claims.getExpiration() != null
+                    && claims.getExpiration().after(new Date());
 
         } catch (Exception e) {
 

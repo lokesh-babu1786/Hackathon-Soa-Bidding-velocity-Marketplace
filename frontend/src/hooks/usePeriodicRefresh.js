@@ -16,7 +16,7 @@ export const usePeriodicRefresh = (callback, intervalMs = 3000, enabled = true) 
   useEffect(() => {
     if (!enabled) return;
 
-    // Run callback immediately
+    // Run callback immediately when enabled, interval, or callback identity changes
     savedCallback.current();
 
     const id = setInterval(() => {
@@ -24,5 +24,5 @@ export const usePeriodicRefresh = (callback, intervalMs = 3000, enabled = true) 
     }, intervalMs);
 
     return () => clearInterval(id);
-  }, [intervalMs, enabled]);
+  }, [callback, intervalMs, enabled]);
 };

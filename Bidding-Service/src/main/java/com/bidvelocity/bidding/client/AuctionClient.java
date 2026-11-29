@@ -24,4 +24,13 @@ public interface AuctionClient {
             @RequestParam("amount") BigDecimal amount,
             @RequestParam("bidderId") Long bidderId
     );
+
+    @PutMapping("/auctions/{id}/revert-highest-bid")
+    AuctionResponse revertHighestBid(
+            @PathVariable("id") Long id,
+            @RequestParam("expectedAmount") BigDecimal expectedAmount,
+            @RequestParam("expectedBidderId") Long expectedBidderId,
+            @RequestParam(value = "previousAmount", required = false) BigDecimal previousAmount,
+            @RequestParam(value = "previousBidderId", required = false) Long previousBidderId
+    );
 }

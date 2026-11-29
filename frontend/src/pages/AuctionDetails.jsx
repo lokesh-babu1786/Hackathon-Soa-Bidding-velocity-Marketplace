@@ -4,6 +4,7 @@ import { auctionService } from '../services/auctionService';
 import { bidService } from '../services/bidService';
 import { paymentService } from '../services/paymentService';
 import { StatusBadge } from '../components/StatusBadge';
+import { AuctionImage } from '../components/AuctionImage';
 import { LoadingSpinner } from '../components/LoadingSpinner';
 import { useAuth } from '../hooks/useAuth';
 import { usePeriodicRefresh } from '../hooks/usePeriodicRefresh';
@@ -55,22 +56,34 @@ export const AuctionDetails = () => {
       const data = await auctionService.getAuctionById(id);
       setAuction(data);
 
-      // Fetch bid history
-      try {
-        const bidsData = await bidService.getAuctionBids(id);
-        setBids(bidsData || []);
-      } catch (err) {
-        // If not authenticated or bids fail, bids will remain empty
+      // Fetch bid history only for authenticated sessions
+      if (isAuthenticated) {
+        try {
+          const bidsData = await bidService.getAuctionBids(id);
+          setBids(bidsData || []);
+        } catch {
+          // Keep current bids empty if unavailable
+        }
+      } else {
+        setBids([]);
       }
 
-      // If closed, check if a payment exists for this auction
-      if (data.status === 'CLOSED') {
+      // If closed, fetch existing payment records only for the winner or ADMIN
+      const canViewAuctionPayments =
+        isAuthenticated &&
+        data.status === 'CLOSED' &&
+        (user?.role === 'ADMIN' ||
+          (user?.userId && data.highestBidder && Number(user.userId) === Number(data.highestBidder)));
+
+      if (canViewAuctionPayments) {
         try {
           const pmts = await paymentService.getPaymentsByAuction(id);
           setPayments(pmts || []);
         } catch {
-          // Ignore payment fetch errors for non-owners
+          setPayments([]);
         }
+      } else {
+        setPayments([]);
       }
     } catch (err) {
       console.error('Error fetching auction details:', err);
@@ -82,13 +95,14 @@ export const AuctionDetails = () => {
     } finally {
       setLoading(false);
     }
-  }, [id]);
+  }, [id, isAuthenticated, user?.userId, user?.role]);
 
   // Periodic refresh every 3 seconds for real-time bid & status updates (Phase 20)
   usePeriodicRefresh(fetchAuctionData, 3000, Boolean(id));
 
   // Determine roles and states
   const isSeller = Boolean(user && auction && Number(user.userId) === Number(auction.sellerId));
+  const isSellerRole = (user?.role || '').toUpperCase() === 'SELLER';
   const isAdmin = user?.role === 'ADMIN';
   const canManage = isSeller || isAdmin;
   const isEligibleForDelete = Boolean(
@@ -102,8 +116,9 @@ export const AuctionDetails = () => {
   );
   const isWonByCurrentUser = auction?.status === 'CLOSED' && isHighestBidder;
 
-  const currentBidPrice = auction?.currentHighestBid || auction?.startingPrice || 0;
-  const minRequiredBid = currentBidPrice + 1000; // Recommend at least 1000 higher
+  const currentBidPrice = Number(auction?.currentHighestBid ?? auction?.startingPrice ?? 0);
+  const MIN_BID_INCREMENT = 1000;
+  const minRequiredBid = currentBidPrice + MIN_BID_INCREMENT;
   const timeInfo = auction ? getTimeRemaining(auction.endTime) : { text: '' };
 
   // Handle placing a bid
@@ -123,9 +138,9 @@ export const AuctionDetails = () => {
     }
 
     const numericAmount = parseFloat(bidAmount);
-    if (isNaN(numericAmount) || numericAmount <= currentBidPrice) {
+    if (isNaN(numericAmount) || numericAmount < minRequiredBid) {
       setError(
-        `Bid must be higher than current bid of ${formatCurrency(currentBidPrice)}.`
+        `Bid must be at least ${formatCurrency(minRequiredBid)} (minimum ₹1,000 increment above ${formatCurrency(currentBidPrice)}).`
       );
       return;
     }
@@ -200,26 +215,60 @@ export const AuctionDetails = () => {
     }
   };
 
-  // Handle Winner Payment Clearance
-  const handleProcessPayment = async () => {
+  // Handle Winner Payment Clearance (processes existing PENDING payment if present)
+  const handleProcessPayment = async (outcome = 'SUCCESS') => {
     if (!isWonByCurrentUser) return;
     try {
       setPayingLoading(true);
       setError('');
+      setSuccessMsg('');
 
-      // Step 1: Create Payment
-      const paymentReq = {
-        auctionId: Number(id),
-        winnerId: Number(user.userId),
-        amount: Number(auction.currentHighestBid),
-      };
-      const createdPayment = await paymentService.createPayment(paymentReq);
+      const existingSuccessful = payments.find((p) => p.paymentStatus === 'SUCCESS');
+      if (existingSuccessful) {
+        setSuccessMsg(
+          `Payment already cleared! Transaction Ref: ${existingSuccessful.transactionReference}. Status: ${existingSuccessful.paymentStatus}`
+        );
+        return;
+      }
 
-      // Step 2: Process Payment
-      const processed = await paymentService.processPayment(createdPayment.id);
-      setSuccessMsg(
-        `Payment cleared! Transaction Ref: ${processed.transactionReference}. Status: ${processed.paymentStatus}`
-      );
+      let targetPayment = payments.find((p) => p.paymentStatus === 'PENDING');
+      if (!targetPayment) {
+        // Fallback: retrieve latest auction payments first in case polling hasn't refreshed yet
+        try {
+          const latestPayments = await paymentService.getPaymentsByAuction(id);
+          setPayments(latestPayments || []);
+          const latestSuccess = (latestPayments || []).find((p) => p.paymentStatus === 'SUCCESS');
+          if (latestSuccess) {
+            setSuccessMsg(
+              `Payment already cleared! Transaction Ref: ${latestSuccess.transactionReference}. Status: ${latestSuccess.paymentStatus}`
+            );
+            return;
+          }
+          targetPayment = (latestPayments || []).find((p) => p.paymentStatus === 'PENDING');
+        } catch {
+          // Proceed to create only if none exists
+        }
+      }
+
+      if (!targetPayment) {
+        const paymentReq = {
+          auctionId: Number(id),
+          winnerId: Number(user.userId),
+          amount: Number(auction.currentHighestBid),
+        };
+        targetPayment = await paymentService.createPayment(paymentReq);
+      }
+
+      const processed = await paymentService.processPayment(targetPayment.id, outcome);
+      if (processed.paymentStatus === 'SUCCESS') {
+        setSuccessMsg(
+          `Payment cleared! Transaction Ref: ${processed.transactionReference}. Status: ${processed.paymentStatus}`
+        );
+      } else {
+        setError(
+          `Payment attempt failed (Ref: ${processed.transactionReference}). You can retry clearance below.`
+        );
+      }
       await fetchAuctionData();
     } catch (err) {
       console.error('Payment clearance failed:', err);
@@ -252,6 +301,8 @@ export const AuctionDetails = () => {
   }
 
   const existingSuccessfulPayment = payments.find((p) => p.paymentStatus === 'SUCCESS');
+  const existingPendingPayment = payments.find((p) => p.paymentStatus === 'PENDING');
+  const existingFailedPayment = payments.find((p) => p.paymentStatus === 'FAILED');
 
   return (
     <div className="page-container">
@@ -296,25 +347,34 @@ export const AuctionDetails = () => {
             </p>
           </div>
 
-          <div className="winner-action">
+              <div className="winner-action">
             {existingSuccessfulPayment ? (
               <div className="paid-badge">
                 <CheckCircle size={18} />
                 <span>PAYMENT CLEARED (SUCCESS)</span>
               </div>
             ) : (
-              <button
-                onClick={handleProcessPayment}
-                disabled={payingLoading}
-                className="btn-pay-clearance"
-              >
-                <CreditCard size={18} />
-                <span>
-                  {payingLoading
-                    ? 'Processing Clearance...'
-                    : `Pay Clearance Amount (${formatCurrency(auction.currentHighestBid)})`}
-                </span>
-              </button>
+              <div style={{ display: 'flex', gap: '0.75rem', flexWrap: 'wrap', alignItems: 'center' }}>
+                <button
+                  onClick={() => handleProcessPayment('SUCCESS')}
+                  disabled={payingLoading}
+                  className="btn-pay-clearance"
+                >
+                  <CreditCard size={18} />
+                  <span>
+                    {payingLoading
+                      ? 'Processing Clearance...'
+                      : existingPendingPayment
+                        ? `Pay Pending Clearance (${formatCurrency(existingPendingPayment.amount)})`
+                        : existingFailedPayment
+                          ? `Retry Clearance Payment (${formatCurrency(auction.currentHighestBid)})`
+                          : `Pay Clearance Amount (${formatCurrency(auction.currentHighestBid)})`}
+                  </span>
+                </button>
+                <Link to="/payments" className="btn-secondary">
+                  View Payments
+                </Link>
+              </div>
             )}
           </div>
         </div>
@@ -384,6 +444,8 @@ export const AuctionDetails = () => {
             )}
           </div>
 
+          <AuctionImage itemName={auction.itemName} imageUrl={auction.imageUrl} height={240} />
+
           <p className="auction-description-text">{auction.description}</p>
 
           {/* Key Metrics Grid */}
@@ -423,12 +485,10 @@ export const AuctionDetails = () => {
               <span className="metric-val bidder-status">
                 {isHighestBidder ? (
                   <span className="you-bidder">You (Highest Bidder)</span>
-                ) : isSeller && auction.highestBidder ? (
-                  <span>Bidder #{auction.highestBidder}</span>
                 ) : auction.highestBidder ? (
                   <span className="privacy-masked">
                     <Lock size={12} style={{ display: 'inline', marginRight: '4px' }} />
-                    Hidden from normal bidders
+                    {isSeller ? maskBidderId(auction.highestBidder) : 'Hidden from normal bidders'}
                   </span>
                 ) : (
                   <span className="no-bids">No bids yet</span>
@@ -482,8 +542,6 @@ export const AuctionDetails = () => {
                           <td>
                             {isMe ? (
                               <span className="badge-me">You</span>
-                            ) : isSeller ? (
-                              <span>Bidder #{b.bidderId}</span>
                             ) : (
                               <span>{maskBidderId(b.bidderId)}</span>
                             )}
@@ -516,12 +574,16 @@ export const AuctionDetails = () => {
 
           {auction.status === 'ACTIVE' ? (
             <div className="console-body">
-              {isSeller ? (
+              {isSeller || isSellerRole ? (
                 <div className="seller-notice-box">
                   <ShieldAlert size={20} />
                   <div>
                     <strong>Seller Restricted</strong>
-                    <p>You created this auction. Sellers cannot bid on their own listings.</p>
+                    <p>
+                      {isSeller
+                        ? 'You created this auction. Sellers cannot bid on their own listings.'
+                        : 'Seller accounts cannot place bids. Sign in with a Bidder account to participate.'}
+                    </p>
                   </div>
                 </div>
               ) : (
@@ -539,7 +601,7 @@ export const AuctionDetails = () => {
                         id="bidInput"
                         type="number"
                         step="100"
-                        min={currentBidPrice + 1}
+                        min={minRequiredBid}
                         placeholder={`e.g. ${minRequiredBid}`}
                         value={bidAmount}
                         onChange={(e) => setBidAmount(e.target.value)}

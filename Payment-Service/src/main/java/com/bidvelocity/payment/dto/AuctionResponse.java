@@ -6,6 +6,7 @@ import java.time.LocalDateTime;
 public class AuctionResponse {
 
     private Long id;
+    private String itemName;
     private String title;
     private String description;
     private BigDecimal startingPrice;
@@ -27,8 +28,16 @@ public class AuctionResponse {
         this.id = id;
     }
 
+    public String getItemName() {
+        return itemName != null ? itemName : title;
+    }
+
+    public void setItemName(String itemName) {
+        this.itemName = itemName;
+    }
+
     public String getTitle() {
-        return title;
+        return title != null ? title : itemName;
     }
 
     public void setTitle(String title) {

@@ -32,15 +32,14 @@ public class JwtAuthenticationFilter extends OncePerRequestFilter {
 
         String authorizationHeader = request.getHeader("Authorization");
 
-        String token = null;
         String username = null;
         Long userId = null;
         String role = null;
 
         if (authorizationHeader != null && authorizationHeader.startsWith("Bearer ")) {
-            token = authorizationHeader.substring(7);
+            String token = authorizationHeader.substring(7).trim();
             try {
-                if (jwtService.isTokenValid(token)) {
+                if (!token.isEmpty() && jwtService.isTokenValid(token)) {
                     username = jwtService.extractUsername(token);
                     userId = jwtService.extractUserId(token);
                     role = jwtService.extractRole(token);
@@ -52,14 +51,15 @@ public class JwtAuthenticationFilter extends OncePerRequestFilter {
             }
         }
 
-        if (username != null && SecurityContextHolder.getContext().getAuthentication() == null) {
-            List<SimpleGrantedAuthority> authorities = role != null
+        // Authenticate strictly from validated JWT; never trust raw X-User-* headers
+        if (userId != null && username != null && SecurityContextHolder.getContext().getAuthentication() == null) {
+            List<SimpleGrantedAuthority> authorities = role != null && !role.isBlank()
                     ? List.of(new SimpleGrantedAuthority("ROLE_" + role))
                     : Collections.emptyList();
 
             UsernamePasswordAuthenticationToken authentication =
                     new UsernamePasswordAuthenticationToken(
-                            userId != null ? userId : username,
+                            userId,
                             null,
                             authorities
                     );

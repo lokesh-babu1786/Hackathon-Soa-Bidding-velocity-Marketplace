@@ -1,6 +1,8 @@
 import React, { useState, useEffect, useCallback } from 'react';
 import { Link, Navigate } from 'react-router-dom';
 import { auctionService } from '../services/auctionService';
+import { authService } from '../services/authService';
+import { bidService } from '../services/bidService';
 import { paymentService } from '../services/paymentService';
 import { useAuth } from '../hooks/useAuth';
 import { usePeriodicRefresh } from '../hooks/usePeriodicRefresh';
@@ -20,12 +22,17 @@ import {
   Activity,
   DollarSign,
   CreditCard,
-  RefreshCw
+  RefreshCw,
+  Users,
+  Gavel
 } from 'lucide-react';
 
 export const AdminDashboard = () => {
   const { user, isAuthenticated, loading: authLoading } = useAuth();
   const [auctions, setAuctions] = useState([]);
+  const [usersCount, setUsersCount] = useState(0);
+  const [bidsCount, setBidsCount] = useState(0);
+  const [paymentsCount, setPaymentsCount] = useState(0);
   const [loading, setLoading] = useState(true);
   const [actionLoadingId, setActionLoadingId] = useState(null);
   const [error, setError] = useState('');
@@ -36,8 +43,16 @@ export const AdminDashboard = () => {
   const fetchData = useCallback(async () => {
     if (!isAdmin) return;
     try {
-      const auctionData = await auctionService.getAllAuctions();
+      const [auctionData, adminUsers, allBids, allPayments] = await Promise.all([
+        auctionService.getAllAuctions(),
+        authService.getAdminUsers().catch(() => []),
+        bidService.getAllBidsForAdmin().catch(() => []),
+        paymentService.getAllPaymentsForAdmin().catch(() => []),
+      ]);
       setAuctions(auctionData || []);
+      setUsersCount((adminUsers || []).length);
+      setBidsCount((allBids || []).length);
+      setPaymentsCount((allPayments || []).length);
       setError('');
     } catch (err) {
       console.error('Failed to load admin data:', err);
@@ -59,8 +74,23 @@ export const AdminDashboard = () => {
     return <LoadingSpinner message="Checking permissions..." />;
   }
 
-  if (!isAuthenticated || !isAdmin) {
-    return <Navigate to="/auctions" replace />;
+  if (!isAuthenticated) {
+    return <Navigate to="/login" replace />;
+  }
+
+  if (!isAdmin) {
+    return (
+      <div className="page-container">
+        <div className="error-card">
+          <ShieldAlert size={36} color="#f43f5e" />
+          <h2>403 — Access Denied</h2>
+          <p>Only administrators can access the marketplace administration console.</p>
+          <Link to="/dashboard" className="btn-secondary">
+            Return to Dashboard
+          </Link>
+        </div>
+      </div>
+    );
   }
 
   const handleStart = async (id) => {
@@ -152,6 +182,16 @@ export const AdminDashboard = () => {
       <div className="stats-grid" style={{ marginBottom: '2rem' }}>
         <div className="stat-card">
           <div className="stat-icon-wrap bg-primary-subtle">
+            <Users size={22} className="text-primary" />
+          </div>
+          <div>
+            <div className="stat-label">Total Users</div>
+            <div className="stat-value">{usersCount}</div>
+          </div>
+        </div>
+
+        <div className="stat-card">
+          <div className="stat-icon-wrap bg-primary-subtle">
             <Layers size={22} className="text-primary" />
           </div>
           <div>
@@ -171,12 +211,22 @@ export const AdminDashboard = () => {
         </div>
 
         <div className="stat-card">
-          <div className="stat-icon-wrap bg-warning-subtle">
-            <DollarSign size={22} className="text-warning" />
+          <div className="stat-icon-wrap bg-info-subtle">
+            <CheckCircle size={22} className="text-info" />
           </div>
           <div>
-            <div className="stat-label">Marketplace Value</div>
-            <div className="stat-value">{formatCurrency(totalVolume)}</div>
+            <div className="stat-label">Completed Auctions</div>
+            <div className="stat-value">{closedCount}</div>
+          </div>
+        </div>
+
+        <div className="stat-card">
+          <div className="stat-icon-wrap bg-warning-subtle">
+            <Gavel size={22} className="text-warning" />
+          </div>
+          <div>
+            <div className="stat-label">Total Bids</div>
+            <div className="stat-value">{bidsCount}</div>
           </div>
         </div>
 
@@ -185,8 +235,18 @@ export const AdminDashboard = () => {
             <CreditCard size={22} className="text-info" />
           </div>
           <div>
-            <div className="stat-label">Closed / Cleared</div>
-            <div className="stat-value">{closedCount}</div>
+            <div className="stat-label">Total Payments</div>
+            <div className="stat-value">{paymentsCount}</div>
+          </div>
+        </div>
+
+        <div className="stat-card">
+          <div className="stat-icon-wrap bg-warning-subtle">
+            <DollarSign size={22} className="text-warning" />
+          </div>
+          <div>
+            <div className="stat-label">Marketplace Value</div>
+            <div className="stat-value">{formatCurrency(totalVolume)}</div>
           </div>
         </div>
       </div>

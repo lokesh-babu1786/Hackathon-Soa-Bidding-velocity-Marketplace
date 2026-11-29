@@ -5,7 +5,15 @@ import java.math.BigDecimal;
 import java.time.LocalDateTime;
 
 @Entity
-@Table(name = "bids")
+@Table(
+        name = "bids",
+        indexes = {
+                @Index(name = "idx_bids_auction_id", columnList = "auction_id"),
+                @Index(name = "idx_bids_bidder_id", columnList = "bidder_id"),
+                @Index(name = "idx_bids_auction_amount", columnList = "auction_id, amount"),
+                @Index(name = "idx_bids_bid_time", columnList = "bid_time")
+        }
+)
 public class Bid {
 
     @Id

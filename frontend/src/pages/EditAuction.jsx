@@ -28,6 +28,7 @@ export const EditAuction = () => {
 
   const [itemName, setItemName] = useState('');
   const [description, setDescription] = useState('');
+  const [imageUrl, setImageUrl] = useState('');
   const [startingPrice, setStartingPrice] = useState('');
   const [startTime, setStartTime] = useState('');
   const [endTime, setEndTime] = useState('');
@@ -54,6 +55,7 @@ export const EditAuction = () => {
         setAuction(data);
         setItemName(data.itemName || '');
         setDescription(data.description || '');
+        setImageUrl(data.imageUrl || '');
         setStartingPrice(data.startingPrice != null ? String(data.startingPrice) : '');
         setStartTime(formatForInput(data.startTime));
         setEndTime(formatForInput(data.endTime));
@@ -165,6 +167,7 @@ export const EditAuction = () => {
       const updateData = {
         itemName: itemName.trim(),
         description: description.trim(),
+        imageUrl: imageUrl.trim(),
         startingPrice: price,
         sellerId: auction.sellerId, // Preserved immutable sellerId
         startTime: startTime.length === 16 ? startTime + ':00' : startTime,
@@ -262,6 +265,20 @@ export const EditAuction = () => {
                 value={description}
                 onChange={(e) => setDescription(e.target.value)}
                 required
+              />
+            </div>
+          </div>
+
+          <div className="form-group">
+            <label htmlFor="imageUrl">Product Image URL (Optional)</label>
+            <div className="input-wrapper">
+              <Tag className="input-icon" size={17} />
+              <input
+                id="imageUrl"
+                type="url"
+                placeholder="https://example.com/item-photo.jpg"
+                value={imageUrl}
+                onChange={(e) => setImageUrl(e.target.value)}
               />
             </div>
           </div>

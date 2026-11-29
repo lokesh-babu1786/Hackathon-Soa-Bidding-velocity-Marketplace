@@ -3,6 +3,8 @@ package com.bidvelocity.auth.service;
 import com.bidvelocity.auth.dto.LoginRequest;
 import com.bidvelocity.auth.dto.LoginResponse;
 import com.bidvelocity.auth.dto.RegisterRequest;
+import com.bidvelocity.auth.dto.RegisterResponse;
+import com.bidvelocity.auth.dto.UserProfileResponse;
 import com.bidvelocity.auth.entity.Role;
 import com.bidvelocity.auth.entity.User;
 import com.bidvelocity.auth.exception.InvalidCredentialsException;
@@ -18,6 +20,8 @@ import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.security.crypto.password.PasswordEncoder;
 
+import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 
 import static org.junit.jupiter.api.Assertions.*;
@@ -68,15 +72,28 @@ class AuthServiceTest {
             return u;
         });
 
-        User result = authService.register(request);
+        RegisterResponse result = authService.register(request);
 
         assertNotNull(result);
-        assertEquals(102L, result.getId());
+        assertEquals("User registered successfully", result.getMessage());
+        assertEquals(102L, result.getUserId());
         assertEquals("newuser", result.getUsername());
         assertEquals("newuser@example.com", result.getEmail());
-        assertEquals("encodedSecret123", result.getPassword());
-        assertEquals(Role.BIDDER, result.getRole());
+        assertEquals("BIDDER", result.getRole());
         verify(userRepository, times(1)).save(any(User.class));
+    }
+
+    @Test
+    @DisplayName("Registration rejects public ADMIN role elevation")
+    void testRegisterAdminForbidden() {
+        RegisterRequest request = new RegisterRequest();
+        request.setUsername("eviladmin");
+        request.setEmail("evil@example.com");
+        request.setPassword("Secret123");
+        request.setRole("ADMIN");
+
+        assertThrows(SecurityException.class, () -> authService.register(request));
+        verify(userRepository, never()).save(any(User.class));
     }
 
     @Test
@@ -151,5 +168,31 @@ class AuthServiceTest {
         when(passwordEncoder.matches("WrongPassword", "encodedPassword123")).thenReturn(false);
 
         assertThrows(InvalidCredentialsException.class, () -> authService.login(request));
+    }
+
+    @Test
+    @DisplayName("Get user profile returns verified userId, username, email, and role")
+    void testGetUserProfile() {
+        when(userRepository.findByUsername("testbidder")).thenReturn(Optional.of(sampleUser));
+
+        UserProfileResponse profile = authService.getUserProfile("testbidder");
+
+        assertEquals(101L, profile.getUserId());
+        assertEquals("testbidder", profile.getUsername());
+        assertEquals("bidder@example.com", profile.getEmail());
+        assertEquals("BIDDER", profile.getRole());
+    }
+
+    @Test
+    @DisplayName("Admin user summary returns UserProfileResponse DTOs without password hashes")
+    void testGetAllUsersForAdminOmitsPasswords() {
+        when(userRepository.findAll()).thenReturn(List.of(sampleUser));
+
+        List<UserProfileResponse> users = authService.getAllUsersForAdmin();
+
+        assertEquals(1, users.size());
+        assertEquals("testbidder", users.get(0).getUsername());
+        assertEquals("BIDDER", users.get(0).getRole());
+        assertEquals("bidder@example.com", users.get(0).getEmail());
     }
 }

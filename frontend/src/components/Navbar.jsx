@@ -20,10 +20,13 @@ export const Navbar = () => {
 
   const handleLogout = () => {
     logout();
-    navigate('/login');
+    navigate('/login', { replace: true });
   };
 
-  const isAdmin = user?.role === 'ADMIN';
+  const role = (user?.role || '').toUpperCase();
+  const isAdmin = role === 'ADMIN';
+  const isSeller = role === 'SELLER';
+  const isBidder = role === 'BIDDER';
 
   return (
     <header className="navbar-container">
@@ -49,7 +52,7 @@ export const Navbar = () => {
             <span>Auctions</span>
           </NavLink>
 
-          {isAuthenticated && (
+          {isAuthenticated && isBidder && (
             <>
               <NavLink
                 to="/dashboard"
@@ -83,16 +86,46 @@ export const Navbar = () => {
                 <span>Payments</span>
               </NavLink>
 
-              {isAdmin && (
-                <NavLink
-                  to="/admin"
-                  className={({ isActive }) => `nav-link ${isActive ? 'active' : ''}`}
-                  style={{ color: '#f59e0b' }}
-                >
-                  <ShieldAlert size={16} />
-                  <span>Admin</span>
-                </NavLink>
-              )}
+              <NavLink
+                to="/create-auction"
+                className={({ isActive }) => `nav-link create-btn ${isActive ? 'active' : ''}`}
+              >
+                <PlusCircle size={16} />
+                <span>Create Auction</span>
+              </NavLink>
+            </>
+          )}
+
+          {isAuthenticated && isSeller && (
+            <>
+              <NavLink
+                to="/my-auctions"
+                className={({ isActive }) => `nav-link ${isActive ? 'active' : ''}`}
+              >
+                <Shield size={16} />
+                <span>My Auctions</span>
+              </NavLink>
+
+              <NavLink
+                to="/create-auction"
+                className={({ isActive }) => `nav-link create-btn ${isActive ? 'active' : ''}`}
+              >
+                <PlusCircle size={16} />
+                <span>Create Auction</span>
+              </NavLink>
+            </>
+          )}
+
+          {isAuthenticated && isAdmin && (
+            <>
+              <NavLink
+                to="/admin"
+                className={({ isActive }) => `nav-link ${isActive ? 'active' : ''}`}
+                style={{ color: '#f59e0b' }}
+              >
+                <ShieldAlert size={16} />
+                <span>Admin</span>
+              </NavLink>
 
               <NavLink
                 to="/create-auction"

@@ -5,6 +5,7 @@ import { auctionService } from '../services/auctionService';
 import { useAuth } from '../hooks/useAuth';
 import { usePeriodicRefresh } from '../hooks/usePeriodicRefresh';
 import { LoadingSpinner } from '../components/LoadingSpinner';
+import { StatusBadge } from '../components/StatusBadge';
 import { formatCurrency, formatDateTime } from '../utils/formatters';
 import { History, ArrowRight, Gavel, ExternalLink, AlertCircle, Trophy, TrendingDown } from 'lucide-react';
 
@@ -36,6 +37,13 @@ export const MyBids = () => {
     } finally {
       setLoading(false);
     }
+  }, [user?.userId]);
+
+  React.useEffect(() => {
+    setBids([]);
+    setAuctionsMap({});
+    setError('');
+    setLoading(Boolean(user?.userId));
   }, [user?.userId]);
 
   usePeriodicRefresh(fetchBids, 4000, Boolean(user?.userId));
@@ -83,7 +91,8 @@ export const MyBids = () => {
                 <tr>
                   <th>Bid ID</th>
                   <th>Auction Item</th>
-                  <th>Bid Amount</th>
+                  <th>Auction Status</th>
+                  <th>My Bid</th>
                   <th>Time of Placement</th>
                   <th>Bid Status</th>
                   <th>Action</th>
@@ -123,6 +132,13 @@ export const MyBids = () => {
                         <span className="font-semibold">
                           {auction?.itemName ? `${auction.itemName} (#${b.auctionId})` : `Auction #${b.auctionId}`}
                         </span>
+                      </td>
+                      <td>
+                        {auction?.status ? (
+                          <StatusBadge status={auction.status} />
+                        ) : (
+                          <span className="text-muted-sm">UNKNOWN</span>
+                        )}
                       </td>
                       <td className="amount-cell text-primary-gradient">
                         {formatCurrency(b.amount)}

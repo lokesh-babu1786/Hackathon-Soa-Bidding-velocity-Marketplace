@@ -2,7 +2,7 @@ import React, { useState } from 'react';
 import { useNavigate, Link } from 'react-router-dom';
 import { auctionService } from '../services/auctionService';
 import { useAuth } from '../hooks/useAuth';
-import { PlusCircle, ArrowLeft, AlertCircle, Calendar, Tag, FileText, CheckCircle2 } from 'lucide-react';
+import { PlusCircle, ArrowLeft, AlertCircle, Calendar, Tag, FileText, Image } from 'lucide-react';
 
 export const CreateAuction = () => {
   const { user, isAuthenticated } = useAuth();
@@ -19,6 +19,7 @@ export const CreateAuction = () => {
 
   const [itemName, setItemName] = useState('');
   const [description, setDescription] = useState('');
+  const [imageUrl, setImageUrl] = useState('');
   const [startingPrice, setStartingPrice] = useState('');
   const [startTime, setStartTime] = useState(formatForInput(now));
   const [endTime, setEndTime] = useState(formatForInput(later));
@@ -50,6 +51,7 @@ export const CreateAuction = () => {
       const auctionData = {
         itemName: itemName.trim(),
         description: description.trim(),
+        imageUrl: imageUrl.trim() || undefined,
         startingPrice: price,
         sellerId: Number(user.userId),
         startTime: startTime + ':00',
@@ -118,6 +120,20 @@ export const CreateAuction = () => {
                 value={description}
                 onChange={(e) => setDescription(e.target.value)}
                 required
+              />
+            </div>
+          </div>
+
+          <div className="form-group">
+            <label htmlFor="imageUrl">Product Image URL (Optional)</label>
+            <div className="input-wrapper">
+              <Image className="input-icon" size={17} />
+              <input
+                id="imageUrl"
+                type="url"
+                placeholder="https://example.com/item-photo.jpg"
+                value={imageUrl}
+                onChange={(e) => setImageUrl(e.target.value)}
               />
             </div>
           </div>

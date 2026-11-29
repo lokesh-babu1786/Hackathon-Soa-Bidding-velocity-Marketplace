@@ -1,5 +1,7 @@
 package com.bidvelocity.auction.client;
 
+import com.bidvelocity.auction.security.JwtAuthenticationFilter;
+import com.bidvelocity.auction.security.JwtService;
 import feign.RequestInterceptor;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
@@ -8,6 +10,12 @@ import org.springframework.web.context.request.ServletRequestAttributes;
 
 @Configuration
 public class FeignConfig {
+
+    private final JwtService jwtService;
+
+    public FeignConfig(JwtService jwtService) {
+        this.jwtService = jwtService;
+    }
 
     @Bean
     public RequestInterceptor requestInterceptor() {
@@ -20,11 +28,12 @@ public class FeignConfig {
                 if (authorization != null && !authorization.isBlank()) {
                     requestTemplate.header("Authorization", authorization);
                 }
-                String userId = attributes.getRequest().getHeader("X-User-Id");
-                if (userId != null && !userId.isBlank()) {
-                    requestTemplate.header("X-User-Id", userId);
-                }
             }
+
+            requestTemplate.header(
+                    JwtAuthenticationFilter.INTERNAL_SERVICE_HEADER,
+                    jwtService.generateInternalServiceToken("AUCTION-SERVICE")
+            );
         };
     }
 }
